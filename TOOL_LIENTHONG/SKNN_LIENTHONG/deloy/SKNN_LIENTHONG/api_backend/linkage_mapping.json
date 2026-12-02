@@ -1,0 +1,137 @@
+{
+  "facility": {
+    "MA_CSKCB": "A1848",
+    "MA_GTIN_CSKCB": "8934287000076"
+  },
+  "fields": {
+    "HO_TEN": {
+      "source": "patient.fullname"
+    },
+    "GIOI_TINH": {
+      "source": "patient.gender",
+      "map": {
+        "1": "1",
+        "2": "2"
+      }
+    },
+    "NGAY_SINH": {
+      "source": "patient.birthdate",
+      "date_format": "%Y%m%d"
+    },
+    "MA_LK": {
+      "source": "record.code"
+    },
+    "NGAY_VAO": {
+      "source": "record.exam_date",
+      "date_format": "%Y%m%d%H%M"
+    },
+    "SO_CCCD": {
+      "source": "record.identity.id_code"
+    },
+    "NGAYCAP_CCCD": {
+      "source": "record.identity.date_range",
+      "date_format": "%Y%m%d"
+    },
+    "NOICAP_CCCD": {
+      "source": "record.identity.issued_by"
+    },
+    "DIA_CHI": {
+      "source": "record.identity.current_accommodation"
+    },
+    "DIEN_THOAI": {
+      "source": "patient.phonenumber"
+    },
+    "CHIEU_CAO": {
+      "source": "record.physical.height"
+    },
+    "CAN_NANG": {
+      "source": "record.physical.weight"
+    },
+    "CHI_SO_BMI": {
+      "source": "record.physical.bmi"
+    },
+    "MACH": {
+      "source": "record.physical.artery"
+    },
+    "KHONG_KINH_MAT_PHAI": {
+      "source": "record.physical.no_glass_right"
+    },
+    "KHONG_KINH_MAT_TRAI": {
+      "source": "record.physical.no_glass_left"
+    },
+    "CO_KINH_MAT_PHAI": {
+      "source": "record.physical.glass_right"
+    },
+    "CO_KINH_MAT_TRAI": {
+      "source": "record.physical.glass_left"
+    },
+    "PHAN_LOAI_SK": {
+      "source": "record.final.heath_classification"
+    },
+    "CAC_BENH_TAT_NEU_CO": {
+      "source": "record.final.conclusion"
+    },
+    "KET_QUA_KHAM_NGOAI_KHOA": {
+      "source": "record.clinical.ngoai"
+    },
+    "KET_QUA_KHAM_DA_LIEU": {
+      "source": "record.clinical.dl"
+    },
+    "KET_QUA_KHAM_SAN_PHU_KHOA": {
+      "source": "record.clinical.spk"
+    },
+    "BENH_KHAC_MAT": {
+      "source": "record.clinical.mat"
+    },
+    "BENH_TAI_MUI_HONG": {
+      "source": "record.clinical.tmh"
+    },
+    "BENH_RANG_HAM_MAT": {
+      "source": "record.clinical.RHM"
+    }
+  },
+  "required_fields": [
+    "HO_TEN",
+    "GIOI_TINH",
+    "NGAY_SINH",
+    "MA_DAN_TOC",
+    "SO_CCCD",
+    "DIA_CHI",
+    "MATINH_CU_TRU",
+    "MAXA_CU_TRU",
+    "MA_NGHE_NGHIEP",
+    "LY_DO_VV",
+    "MA_LK",
+    "MA_CSKCB",
+    "MA_GTIN_CSKCB",
+    "DOI_TUONG",
+    "NGUON_CHI_TRA",
+    "MA_LOAI_KCB",
+    "NGAY_VAO",
+    "PHAN_LOAI_SK",
+    "CKS_NGUOI_KET_LUAN",
+    "CKS_BENH_VIEN"
+  ],
+  "allowed_values": {
+    "GIOI_TINH": [
+      "1",
+      "2"
+    ],
+    "PHAN_LOAI_SK": [
+      "1",
+      "2",
+      "3",
+      "4",
+      "5"
+    ],
+    "NGUON_CHI_TRA": [
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "9"
+    ]
+  },
+  "tests": {}
+}

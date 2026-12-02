@@ -1,0 +1,26 @@
+﻿BỘ CHÉP LÊN VPS — SKNN API BACKEND
+
+1. Dùng WinSCP/SFTP chép thư mục SKNN_LIENTHONG trong bộ này vào /opt trên VPS.
+   Kết quả đúng: /opt/SKNN_LIENTHONG/api_backend/app/main.py
+   Không tạo thêm tầng /api_backend/api_backend.
+
+2. Mở hướng dẫn: SKNN_LIENTHONG/api_backend/deploy/HUONG_DAN_IP_TINH.md
+   Làm phần chuẩn bị Python/tài khoản dịch vụ/database theo hướng dẫn trước khi chạy API.
+
+3. Trên VPS, tạo .env từ .env.example rồi nhập thông tin DB và API key của VPS.
+   Không dùng thông tin ví dụ như mật khẩu thật. Không ghi đè .env đang có.
+
+4. Dịch vụ chạy IP tĩnh dùng:
+   SKNN_LIENTHONG/api_backend/deploy/sknn-api-direct.service
+   Cổng TCP 8012, giới hạn nguồn truy cập tại firewall theo IP Internet phòng khám.
+
+5. Trên tool Windows, cấu hình API gốc: http://IP_VPS:8012 và API key của VPS.
+
+Bộ này KHÔNG chứa .env thật, môi trường Python, log, PID, SQLite, dữ liệu bệnh nhân
+hoặc file cấu hình desktop ini.txt. linkage_mapping.json giữ các mã cơ sở và ánh xạ
+hiện có; cần kiểm tra phù hợp với cơ sở/dữ liệu trên VPS.
+
+Nếu cập nhật lên backend đang chạy: sao lưu cấu hình và nhật ký trước; giữ lại .env,
+data/ và linkage_mapping.json đang sử dụng trên VPS. Chỉ thay mã và cấu hình cần thiết.
+
+Đây là bộ nguồn để triển khai, chưa được cài hoặc chạy trên VPS.

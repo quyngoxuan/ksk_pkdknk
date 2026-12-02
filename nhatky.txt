@@ -8,3 +8,7 @@ Nhật ký thay đổi - 2026-12-02
 Bổ sung ngày 2026-12-02:
 - Đưa thêm tài liệu đối chiếu nguồn HSSK, đặc tả OpenAPI và script tạo mẫu vào Git.
 - Các bản chạy, artifact, dữ liệu nhập khám, .env, ini.txt và bản đóng gói chứa cấu hình thật chưa đưa lên GitHub vì cần rà soát hoặc loại thông tin nhạy cảm.
+
+Bổ sung môi trường máy mới - 2026-12-02:
+- Thêm PHUC_HOI_MAY_MOI.md, các script nguồn, mẫu Word trắng được API sử dụng, CSV danh mục và bản nguồn triển khai không kèm .env.
+- Bản sao staging, EXE/publish, node_modules, cache, ini.txt, .env và bảng nhập kết quả khám vẫn để ngoài Git; dựng lại hoặc chuyển qua kênh nội bộ khi cần.

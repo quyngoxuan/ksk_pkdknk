@@ -1,6 +1,6 @@
 from datetime import date, datetime
 
-from sqlalchemy import BigInteger, Date, DateTime, ForeignKey, LargeBinary, Numeric, SmallInteger, String, Text, Unicode, UnicodeText
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, ForeignKey, Integer, LargeBinary, Numeric, SmallInteger, String, Text, Unicode, UnicodeText
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
@@ -43,6 +43,7 @@ class Company(Base):
     name: Mapped[str] = mapped_column("Name", Unicode(300), nullable=False)
     mst: Mapped[str | None] = mapped_column("MST", String(30))
     description: Mapped[str | None] = mapped_column("Desc", Unicode(1000))
+    service_catalog_id: Mapped[int | None] = mapped_column("IDServiceCatalogs", Integer, ForeignKey("ServiceCatalogs.ID"))
     created_at: Mapped[datetime] = mapped_column("CreatedAt", DateTime)
     updated_at: Mapped[datetime | None] = mapped_column("UpdatedAt", DateTime)
     exam_campaigns: Mapped[list["ExamCampaign"]] = relationship(back_populates="company")
@@ -95,6 +96,8 @@ class PatientExamCampaign(Base):
     campaign_id: Mapped[int] = mapped_column("CampaignId", ForeignKey("ExamCampaigns.CampaignId"), nullable=False)
     imported_at: Mapped[datetime] = mapped_column("ImportedAt", DateTime)
     created_at: Mapped[datetime] = mapped_column("CreatedAt", DateTime)
+    document_issued: Mapped[bool] = mapped_column("DocumentIssued", nullable=False, default=False)
+    document_received: Mapped[bool] = mapped_column("DocumentReceived", nullable=False, default=False)
     patient: Mapped["Patient"] = relationship(back_populates="campaign_links")
     campaign: Mapped["ExamCampaign"] = relationship(back_populates="patient_links")
 
@@ -122,6 +125,7 @@ class HealthExam(Base):
     blood_pressure: Mapped[str | None] = mapped_column("BloodPressure", String(20))
     physical_classification: Mapped[str | None] = mapped_column("PhysicalClassification", Unicode(100))
     health_status: Mapped[str | None] = mapped_column("HealthStatus", UnicodeText)
+    health_consultation: Mapped[str | None] = mapped_column("HealthConsultation", UnicodeText)
     health_classification: Mapped[str | None] = mapped_column("HealthClassification", Unicode(100))
     conclusion_date: Mapped[date | None] = mapped_column("ConclusionDate", Date)
     conclusion_by: Mapped[str | None] = mapped_column("ConclusionBy", Unicode(200))
@@ -154,6 +158,62 @@ class Icd10Code(Base):
     code: Mapped[str] = mapped_column("Code", String(10), primary_key=True)
     name_vi: Mapped[str] = mapped_column("NameVi", Unicode(500), nullable=False)
     source: Mapped[str] = mapped_column("Source", String(40), nullable=False, default="TT06/2026/TT-BYT")
+
+
+class HealthcareContentGroup(Base):
+    """Danh mục nhóm nội dung khám và xét nghiệm, có cấu trúc cha - con."""
+    __tablename__ = "HealthcareContentGroups"
+
+    content_group_id: Mapped[int] = mapped_column("ContentGroupId", BigInteger, primary_key=True)
+    legacy_content_id: Mapped[int | None] = mapped_column("LegacyContentId", BigInteger, unique=True)
+    code: Mapped[str] = mapped_column("Code", String(50), nullable=False, unique=True)
+    name: Mapped[str] = mapped_column("Name", Unicode(300), nullable=False)
+    parent_id: Mapped[int | None] = mapped_column("ParentId", ForeignKey("HealthcareContentGroups.ContentGroupId"))
+    note: Mapped[str | None] = mapped_column("Note", Unicode(1000))
+    is_active: Mapped[bool] = mapped_column("IsActive", Boolean, nullable=False, default=True)
+    is_deleted: Mapped[bool] = mapped_column("IsDeleted", Boolean, nullable=False, default=False)
+    sort_order: Mapped[int] = mapped_column("SortOrder", Integer, nullable=False, default=0)
+    illnesses_id: Mapped[int | None] = mapped_column("IllnessesId", BigInteger)
+    illness_id: Mapped[int | None] = mapped_column("IllnessId", BigInteger)
+    test_id: Mapped[int | None] = mapped_column("TestId", BigInteger)
+    created_at: Mapped[datetime] = mapped_column("CreatedAt", DateTime, nullable=False)
+    updated_at: Mapped[datetime | None] = mapped_column("UpdatedAt", DateTime)
+
+
+class ServiceCatalog(Base):
+    """Danh mục dịch vụ khám và xét nghiệm."""
+    __tablename__ = "ServiceCatalogs"
+
+    service_id: Mapped[int] = mapped_column("ID", Integer, primary_key=True)
+    name_service: Mapped[str] = mapped_column("NameService", Unicode(2000), nullable=False)
+    description: Mapped[str | None] = mapped_column("Desc", Unicode(2000))
+    price_amount: Mapped[int | None] = mapped_column("PriceAmount", Numeric(18, 0))
+    is_active: Mapped[bool] = mapped_column("IsActive", Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column("CreatedAt", DateTime, nullable=False)
+    updated_at: Mapped[datetime | None] = mapped_column("UpdatedAt", DateTime)
+
+
+class TitleCatalog(Base):
+    """Danh mục chức danh của bác sĩ/người kết luận."""
+    __tablename__ = "TitleCatalogs"
+
+    title_id: Mapped[int] = mapped_column("ID", Integer, primary_key=True)
+    name_title: Mapped[str] = mapped_column("NameTitle", Unicode(300), nullable=False)
+    is_active: Mapped[bool] = mapped_column("IsActive", Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column("CreatedAt", DateTime, nullable=False)
+    updated_at: Mapped[datetime | None] = mapped_column("UpdatedAt", DateTime)
+
+
+class DoctorCatalog(Base):
+    """Danh mục bác sĩ dùng để chọn người kết luận."""
+    __tablename__ = "DoctorCatalogs"
+
+    doctor_id: Mapped[int] = mapped_column("ID", Integer, primary_key=True)
+    name_doctor: Mapped[str] = mapped_column("NameDoctor", Unicode(300), nullable=False)
+    title_id: Mapped[int | None] = mapped_column("TitleId", Integer, ForeignKey("TitleCatalogs.ID"))
+    is_active: Mapped[bool] = mapped_column("IsActive", Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column("CreatedAt", DateTime, nullable=False)
+    updated_at: Mapped[datetime | None] = mapped_column("UpdatedAt", DateTime)
 
 
 class LienThongBatch(Base):

@@ -10,6 +10,7 @@
     <RootNamespace>KskLienthong</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="SKNN_LIENTHONG\**\*.cs" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>

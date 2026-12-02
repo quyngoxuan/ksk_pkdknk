@@ -14,6 +14,7 @@ CREATE TABLE dbo.Patients (
     Gender TINYINT NULL CONSTRAINT CK_Patients_Gender CHECK (Gender IN (1,2)),
     DateOfBirth DATE NULL,
     Phone VARCHAR(20) NULL,
+    MST VARCHAR(30) NULL,
     IdentityNumber VARCHAR(30) NULL,
     IdentityIssueDate DATE NULL,
     IdentityIssuePlace NVARCHAR(200) NULL,
@@ -29,8 +30,8 @@ CREATE TABLE dbo.Patients (
 );
 GO
 
-IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'UX_Patients_IdentityNumber' AND object_id = OBJECT_ID(N'dbo.Patients'))
-CREATE UNIQUE INDEX UX_Patients_IdentityNumber ON dbo.Patients(IdentityNumber) WHERE IdentityNumber IS NOT NULL;
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = N'UX_Patients_MST_IdentityNumber' AND object_id = OBJECT_ID(N'dbo.Patients'))
+CREATE UNIQUE INDEX UX_Patients_MST_IdentityNumber ON dbo.Patients(MST, IdentityNumber) WHERE IdentityNumber IS NOT NULL;
 GO
 
 IF OBJECT_ID(N'dbo.HealthExams', N'U') IS NULL

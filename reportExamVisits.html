@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Thống kê lượt khám</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+  <link href="menu.css" rel="stylesheet">
+  <style>body{background:#f4f7f6}.shell{max-width:1000px}.hero{background:linear-gradient(135deg,#064b33,#158154);color:#fff}.card{border:0;box-shadow:0 .2rem 1.2rem rgba(18,65,45,.08)}th{white-space:nowrap}.total-row td,.service-row td{font-weight:700;background:#eaf5f1}.company-row td{background:#fff}.company-row td:nth-child(2){padding-left:2rem;color:#48545a}</style>
+</head>
+<body>
+  <div data-app-menu="report-exam-visits"></div>
+  <header class="hero py-4 mb-4"><div class="container shell"><div class="small opacity-75">Báo cáo</div><h1 class="h3 mb-0">Thống kê lượt khám</h1></div></header>
+  <main class="container shell pb-5"><section class="card"><div class="card-body p-md-4">
+    <div class="row g-3 align-items-end mb-4"><div class="col-sm-4"><label class="form-label" for="from-date">Từ ngày</label><input id="from-date" class="form-control" type="text" inputmode="numeric" autocomplete="off" placeholder="dd/mm/yyyy"></div><div class="col-sm-4"><label class="form-label" for="to-date">Đến ngày</label><input id="to-date" class="form-control" type="text" inputmode="numeric" autocomplete="off" placeholder="dd/mm/yyyy"></div><div class="col-sm-auto d-flex gap-2"><button id="filter-button" class="btn btn-success"><i class="bi bi-funnel"></i> Xem báo cáo</button><button id="export-button" class="btn btn-outline-success"><i class="bi bi-file-earmark-excel"></i> Xuất Excel</button></div></div>
+    <div id="status" class="small text-secondary mb-3"></div>
+    <div class="table-responsive border rounded"><table class="table table-hover align-middle mb-0"><thead class="table-success"><tr><th style="width:80px">STT</th><th>Tên nhóm</th><th class="text-end" style="width:170px">Số lượng</th></tr></thead><tbody id="report-rows"></tbody></table></div>
+  </div></section></main>
+  <script>
+  const API=`${location.origin}/api/v1`,el=id=>document.getElementById(id),esc=v=>String(v??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#039;','"':'&quot;'}[c]));
+  const pad=value=>String(value).padStart(2,'0'),formatDate=date=>`${pad(date.getDate())}/${pad(date.getMonth()+1)}/${date.getFullYear()}`;
+  function toApiDate(value){const match=String(value||'').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);if(!match)return null;const day=Number(match[1]),month=Number(match[2]),year=Number(match[3]),date=new Date(year,month-1,day);if(date.getFullYear()!==year||date.getMonth()!==month-1||date.getDate()!==day)return null;return `${year}-${pad(month)}-${pad(day)}`}
+  function selectedRange(){const fromDate=toApiDate(el('from-date').value),toDate=toApiDate(el('to-date').value);if(!fromDate||!toDate){alert('Hãy nhập ngày theo định dạng dd/mm/yyyy.');return null}if(fromDate>toDate){alert('Ngày đến phải lớn hơn hoặc bằng ngày từ.');return null}return {fromDate,toDate}}
+  const today=formatDate(new Date());el('from-date').value=today;el('to-date').value=today;
+  async function load(){const range=selectedRange();if(!range)return;const {fromDate,toDate}=range,query=new URLSearchParams({from_date:fromDate,to_date:toDate});el('status').textContent='Đang tổng hợp…';try{const response=await fetch(`${API}/reports/exam-visits?${query}`),rows=await response.json();if(!response.ok)throw Error(rows.detail||`Lỗi API (${response.status})`);const total=rows.reduce((sum,row)=>sum+Number(row.visit_count||0),0);el('status').textContent=`Từ ${el('from-date').value} đến ${el('to-date').value}.`;el('report-rows').innerHTML=rows.length?rows.map((row,index)=>`<tr class="service-row"><td>${index+1}</td><td>${esc(row.service_name)}</td><td class="text-end">${Number(row.visit_count||0).toLocaleString('vi-VN')}</td></tr>`+(row.companies||[]).map(company=>`<tr class="company-row"><td></td><td>↳ ${esc(company.company_name)}</td><td class="text-end">${Number(company.visit_count||0).toLocaleString('vi-VN')}</td></tr>`).join('')).join('')+`<tr class="total-row"><td></td><td>Tổng cộng</td><td class="text-end">${total.toLocaleString('vi-VN')}</td></tr>`:'<tr><td colspan="3" class="text-center text-secondary py-4">Chưa có nhóm dịch vụ.</td></tr>'}catch(error){el('status').innerHTML=`<span class="text-danger">Không tải được báo cáo: ${esc(error.message)}</span>`;el('report-rows').innerHTML=''}}
+  async function exportExcel(){const range=selectedRange();if(!range)return;const {fromDate,toDate}=range,button=el('export-button'),query=new URLSearchParams({from_date:fromDate,to_date:toDate});button.disabled=true;el('status').textContent='Đang tạo file Excel…';try{const response=await fetch(`${API}/reports/exam-visits.xlsx?${query}`);if(!response.ok){const body=await response.json().catch(()=>({}));throw Error(body.detail||`Lỗi API (${response.status})`)}const blob=await response.blob(),link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download=`Thong_ke_luot_kham_${fromDate.replaceAll('-','')}_${toDate.replaceAll('-','')}.xlsx`;document.body.append(link);link.click();link.remove();URL.revokeObjectURL(link.href);el('status').textContent='Đã tạo file Excel.'}catch(error){el('status').innerHTML=`<span class="text-danger">Không xuất được Excel: ${esc(error.message)}</span>`}finally{button.disabled=false}}
+  el('filter-button').onclick=load;el('export-button').onclick=exportExcel;el('from-date').onkeydown=el('to-date').onkeydown=e=>{if(e.key==='Enter')load()};load();
+  </script><script src="menu-loader.js"></script>
+</body></html>

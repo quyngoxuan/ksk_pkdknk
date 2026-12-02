@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Danh mục dân tộc</title><link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"><link href="menu.css" rel="stylesheet">
+<style>body{background:#f4f7f6}.shell{max-width:1200px}.hero{background:linear-gradient(135deg,#064b33,#158154);color:#fff}.card{border:0;box-shadow:0 .2rem 1.2rem rgba(18,65,45,.08)}.table-wrap{max-height:65vh;overflow:auto}</style></head>
+<body><div data-app-menu="ethnicities"></div><header class="hero py-4 mb-4"><div class="container shell"><div class="small opacity-75">Danh mục nghiệp vụ</div><h1 class="h3 mb-0">Danh mục dân tộc</h1></div></header>
+<main class="container shell pb-5"><section class="card"><div class="card-body p-md-4"><label for="search" class="form-label">Tìm theo mã hoặc tên</label><input id="search" type="search" class="form-control mb-3" style="max-width:420px" placeholder="Nhập mã hoặc tên dân tộc"><p id="status" class="small text-secondary" role="status"></p><div class="table-wrap border rounded"><table class="table table-hover mb-0"><thead class="table-success sticky-top"><tr><th scope="col">Mã</th><th scope="col">Tên dân tộc</th></tr></thead><tbody id="rows"></tbody></table></div></div></section></main>
+<script src="ethnicityCatalog.js"></script><script>
+const search=document.getElementById('search'), rows=document.getElementById('rows'), status=document.getElementById('status');
+const normalize=x=>x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d');
+function render(){const q=normalize(search.value.trim());const items=window.ETHNICITY_CATALOG.filter(([code,name])=>normalize(`${code} ${name}`).includes(q));status.textContent=`Có ${items.length} mục.`;rows.replaceChildren();for(const [code,name] of items){const row=rows.insertRow();row.insertCell().textContent=code;row.insertCell().textContent=name;}if(!items.length){const cell=rows.insertRow().insertCell();cell.colSpan=2;cell.className='text-center text-secondary py-4';cell.textContent='Không tìm thấy dữ liệu.';}}
+search.addEventListener('input',render);render();
+</script><script src="menu-loader.js"></script></body></html>

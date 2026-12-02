@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Danh mục hành chính</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="menu.css" rel="stylesheet">
+  <style>body{background:#f4f7f6}.shell{max-width:1200px}.hero{background:linear-gradient(135deg,#064b33,#158154);color:#fff}.card{border:0;box-shadow:0 .2rem 1.2rem rgba(18,65,45,.08)}.table-wrap{max-height:65vh;overflow:auto}</style>
+</head>
+<body>
+  <div id="menu" data-app-menu="provinces"></div>
+  <header class="hero py-4 mb-4"><div class="container shell"><div class="small opacity-75">Danh mục nghiệp vụ</div><h1 id="title" class="h3 mb-0"></h1></div></header>
+  <main class="container shell pb-5"><section class="card"><div class="card-body p-md-4">
+    <div class="row g-3 mb-3">
+      <div id="province-filter" class="col-md-5 d-none"><label for="province" class="form-label">Tỉnh/Thành</label><select id="province" class="form-select"><option value="">-- Chọn tỉnh/thành --</option></select></div>
+      <div class="col-md-5"><label for="search" class="form-label">Tìm theo mã hoặc tên</label><input id="search" class="form-control" type="search" placeholder="Nhập mã hoặc tên địa phương"></div>
+    </div>
+    <p id="status" class="small text-secondary" role="status" aria-live="polite"></p>
+    <div class="table-wrap border rounded"><table class="table table-hover align-middle mb-0"><thead class="table-success sticky-top"><tr><th scope="col">Mã</th><th scope="col">Tên</th><th id="type-header" scope="col" class="d-none">Loại</th></tr></thead><tbody id="rows"></tbody></table></div>
+  </div></section></main>
+  <script>
+    const isWard = new URLSearchParams(location.search).get('type') === 'ward';
+    const el = id => document.getElementById(id);
+    const api = `${location.origin}/api/v1/administrative/provinces`;
+    const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const key = value => String(value ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d');
+    let items = [], requestId = 0;
+    const title = isWard ? 'Danh mục phường/xã' : 'Danh mục tỉnh/thành';
+    document.title = title; el('title').textContent = title; el('menu').dataset.appMenu = isWard ? 'wards' : 'provinces';
+    el('province-filter').classList.toggle('d-none', !isWard); el('type-header').classList.toggle('d-none', !isWard);
+    function render() {
+      const q = key(el('search').value.trim());
+      const filtered = items.filter(x => key(`${isWard ? x.ward_code : x.province_code} ${isWard ? x.ward_name : x.province_name}`).includes(q));
+      el('status').textContent = isWard && !el('province').value ? 'Chọn tỉnh/thành để xem danh sách phường/xã.' : `Có ${filtered.length} địa phương.`;
+      el('rows').innerHTML = filtered.map(x => `<tr><td>${esc(isWard ? x.ward_code : x.province_code)}</td><td>${esc(isWard ? x.ward_name : x.province_name)}</td>${isWard ? `<td>${esc(x.ward_type)}</td>` : ''}</tr>`).join('') || `<tr><td colspan="${isWard ? 3 : 2}" class="text-center text-secondary py-4">Không có dữ liệu.</td></tr>`;
+    }
+    async function getJson(url) { const response = await fetch(url); if (!response.ok) throw new Error(`Lỗi API (${response.status})`); return response.json(); }
+    async function loadWards() {
+      const id = ++requestId, province = el('province').value; items = []; render(); if (!province) return;
+      el('status').textContent = 'Đang tải danh sách…';
+      try { const data = await getJson(`${api}/${encodeURIComponent(province)}/wards`); if (id !== requestId) return; items = data; render(); }
+      catch (error) { if (id === requestId) el('status').textContent = `Không tải được dữ liệu: ${error.message}`; }
+    }
+    el('search').addEventListener('input', render); el('province').addEventListener('change', loadWards);
+    (async () => { el('status').textContent = 'Đang tải danh sách…'; try { const provinces = await getJson(api); if (isWard) { el('province').innerHTML += provinces.map(x => `<option value="${esc(x.province_code)}">${esc(x.province_name)} (${esc(x.province_code)})</option>`).join(''); } else items = provinces; render(); } catch (error) { el('status').textContent = `Không tải được dữ liệu: ${error.message}`; } })();
+  </script>
+  <script src="menu-loader.js"></script>
+</body>
+</html>

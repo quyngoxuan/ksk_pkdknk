@@ -78,7 +78,9 @@ def build_envelope(raw_data: str, data_type: str, settings: Settings, supplied_s
         "msg_id": message_id,
     }
     encoded_data = base64.b64encode(raw_data.encode("utf-8")).decode("ascii")
-    return {"header": header, "data": {"content": encoded_data}, "signature": supplied_signature.strip()}
+    # The HSSK gateway requires data itself to be the Base64 XML string.
+    # A nested {"content": "..."} object is rejected as "Data is not received".
+    return {"header": header, "data": encoded_data, "signature": supplied_signature.strip()}
 
 
 def push(envelope: dict, settings: Settings) -> dict:

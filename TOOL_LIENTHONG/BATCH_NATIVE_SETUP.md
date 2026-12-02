@@ -19,3 +19,14 @@ Có thể sinh khóa bằng `KSK_API\.venv\Scripts\python.exe -c "import secrets
 Mở **Cấu hình API**, nhập cùng `KSK_BATCH_API_KEY` trong ô **Batch API key**, rồi lưu. Ứng dụng mã hóa khóa bằng Windows DPAPI cho tài khoản Windows hiện tại trong `ini.txt`. Không sao chép chuỗi đã mã hóa sang tài khoản Windows khác; nhập lại khóa trên từng máy ký.
 
 USB Token/private key và PIN không được ghi vào database hay file cấu hình. Chứng thư được dùng tuần tự qua Windows CSP/KSP. Chưa có thử ký/gửi thực tế nếu máy chưa cắm Token và chưa được chủ đơn vị phê duyệt việc gửi dữ liệu thật.
+
+## Cổng CSDL sức khỏe Bộ Y tế - JSON
+
+Màn hình **Liên thông CSDL sức khỏe BYT (JSON)** là luồng riêng, không thay đổi luồng XML/HSSK cũ. Luồng này lấy dữ liệu JSON `tren_18` từ API KSK theo ví dụ tại Phụ lục 02 của tài liệu kết nối 2026, sau đó gọi:
+
+- `POST /api/auth/login` để lấy Bearer Token;
+- `POST /api/platform/data-sync/push` với header `service-type: 100` và `data_type: json/base64`.
+
+Trong **Cấu hình API**, nhập Base URL Sandbox/Production, Agent Account, mật khẩu, Sender ID và Receiver ID do Trục dữ liệu Bộ Y tế cấp. Tài khoản và mật khẩu được bảo vệ bằng Windows DPAPI theo tài khoản Windows đang sử dụng; không lưu PIN USB Token.
+
+Chuỗi được ký là JSON nén của `{ header, data }`, sử dụng RSA-SHA256. Trước khi gửi dữ liệu thật, cần gửi thử Sandbox và xác nhận với đơn vị tiếp nhận rằng cách chuẩn hóa chuỗi ký này phù hợp với Agent Account được cấp.

@@ -35,16 +35,135 @@ class CompanyBase(APIModel):
     name: str = Field(min_length=1, max_length=300, examples=["Công ty cổ phần ABC"])
     mst: str | None = Field(default=None, max_length=30, examples=["0101234567"])
     description: str | None = Field(default=None, max_length=1000)
+    service_catalog_id: int | None = Field(default=None, gt=0)
 
 
 class CompanyCreate(CompanyBase):
-    pass
+    mst: str = Field(min_length=1, max_length=30, examples=["0101234567"])
+    service_catalog_id: int = Field(gt=0)
 
 
 class CompanyUpdate(APIModel):
     name: str | None = Field(default=None, min_length=1, max_length=300)
     mst: str | None = Field(default=None, max_length=30)
     description: str | None = Field(default=None, max_length=1000)
+    service_catalog_id: int | None = Field(default=None, gt=0)
+
+
+class HealthcareContentGroupBase(APIModel):
+    code: str = Field(min_length=1, max_length=50)
+    name: str = Field(min_length=1, max_length=300)
+    parent_id: int | None = Field(default=None, gt=0)
+    note: str | None = Field(default=None, max_length=1000)
+    is_active: bool = True
+    is_deleted: bool = False
+    sort_order: int = 0
+    illnesses_id: int | None = Field(default=None, gt=0)
+    illness_id: int | None = Field(default=None, gt=0)
+    test_id: int | None = Field(default=None, gt=0)
+
+
+class HealthcareContentGroupCreate(HealthcareContentGroupBase):
+    pass
+
+
+class HealthcareContentGroupUpdate(APIModel):
+    code: str | None = Field(default=None, min_length=1, max_length=50)
+    name: str | None = Field(default=None, min_length=1, max_length=300)
+    parent_id: int | None = Field(default=None, gt=0)
+    note: str | None = Field(default=None, max_length=1000)
+    is_active: bool | None = None
+    is_deleted: bool | None = None
+    sort_order: int | None = None
+    illnesses_id: int | None = Field(default=None, gt=0)
+    illness_id: int | None = Field(default=None, gt=0)
+    test_id: int | None = Field(default=None, gt=0)
+
+
+class HealthcareContentGroupRead(HealthcareContentGroupBase):
+    content_group_id: int
+    legacy_content_id: int | None = None
+    created_at: datetime
+    updated_at: datetime | None = None
+
+
+class ServiceCatalogBase(APIModel):
+    name_service: str = Field(min_length=1, max_length=2000)
+    description: str | None = Field(default=None, max_length=2000)
+    price_amount: int | None = Field(default=None, ge=0, description="Số tiền thanh toán của gói khám (VND)")
+    is_active: bool = True
+
+
+class ServiceCatalogCreate(ServiceCatalogBase):
+    pass
+
+
+class ServiceCatalogUpdate(APIModel):
+    name_service: str | None = Field(default=None, min_length=1, max_length=2000)
+    description: str | None = Field(default=None, max_length=2000)
+    price_amount: int | None = Field(default=None, ge=0)
+    is_active: bool | None = None
+
+
+class ServiceCatalogRead(ServiceCatalogBase):
+    service_id: int
+    created_at: datetime
+    updated_at: datetime | None = None
+
+
+class TitleCatalogBase(APIModel):
+    name_title: str = Field(min_length=1, max_length=300)
+    is_active: bool = True
+
+
+class TitleCatalogCreate(TitleCatalogBase):
+    pass
+
+
+class TitleCatalogUpdate(APIModel):
+    name_title: str | None = Field(default=None, min_length=1, max_length=300)
+    is_active: bool | None = None
+
+
+class TitleCatalogRead(TitleCatalogBase):
+    title_id: int
+    created_at: datetime
+    updated_at: datetime | None = None
+
+
+class DoctorCatalogBase(APIModel):
+    name_doctor: str = Field(min_length=1, max_length=300)
+    title_id: int | None = Field(default=None, gt=0)
+    is_active: bool = True
+
+
+class DoctorCatalogCreate(DoctorCatalogBase):
+    pass
+
+
+class DoctorCatalogUpdate(APIModel):
+    name_doctor: str | None = Field(default=None, min_length=1, max_length=300)
+    title_id: int | None = Field(default=None, gt=0)
+    is_active: bool | None = None
+
+
+class DoctorCatalogRead(DoctorCatalogBase):
+    doctor_id: int
+    created_at: datetime
+    updated_at: datetime | None = None
+
+
+class CompanyExamVisitStatRead(APIModel):
+    company_id: int
+    company_name: str
+    visit_count: int
+
+
+class ServiceExamVisitStatRead(APIModel):
+    service_id: int
+    service_name: str
+    visit_count: int
+    companies: list[CompanyExamVisitStatRead] = Field(default_factory=list)
 
 
 class CompanyRead(CompanyBase):
@@ -98,6 +217,10 @@ class PatientRead(PatientBase):
     created_at: datetime
     updated_at: datetime | None = None
     exam_date: datetime | None = None
+    exam_status: str | None = None
+    lien_thong_status: str | None = None
+    document_issued: bool = False
+    document_received: bool = False
 
 
 class PatientPage(APIModel):
@@ -122,7 +245,10 @@ class AdministrativeWardRead(APIModel):
 class PatientBulkImport(APIModel):
     company_id: int = Field(gt=0, description="Đơn vị được chọn khi nhập")
     campaign_id: int = Field(gt=0, description="Đợt khám thuộc đơn vị được chọn")
-    patients: list[PatientCreate] = Field(min_length=1, max_length=2000)
+    # A company campaign can contain several thousand employees.  Import is
+    # still performed transactionally by the API, so keep one complete file
+    # in a request instead of splitting a replacement import into batches.
+    patients: list[PatientCreate] = Field(min_length=1, max_length=10000)
     replace_campaign: bool = Field(default=False, description="Thay thế toàn bộ hồ sơ của đợt khám đã chọn")
 
 
@@ -159,7 +285,7 @@ class LienThongEnvelopeData(APIModel):
 
 class LienThongEnvelope(APIModel):
     header: LienThongEnvelopeHeader
-    data: LienThongEnvelopeData
+    data: str = Field(min_length=1, description="Base64 XML payload")
     signature: str = Field(min_length=1, description="Chữ ký Base64 của XML")
 
 
@@ -263,6 +389,7 @@ class HealthExamBase(APIModel):
     blood_pressure: str | None = Field(default=None, max_length=20)
     physical_classification: str | None = Field(default=None, max_length=100)
     health_status: str | None = None
+    health_consultation: str | None = None
     health_classification: str | None = Field(default=None, max_length=100)
     conclusion_date: date | None = None
     conclusion_by: str | None = Field(default=None, max_length=200)
@@ -299,6 +426,7 @@ class HealthExamUpdate(APIModel):
     blood_pressure: str | None = Field(default=None, max_length=20)
     physical_classification: str | None = Field(default=None, max_length=100)
     health_status: str | None = None
+    health_consultation: str | None = None
     health_classification: str | None = Field(default=None, max_length=100)
     conclusion_date: date | None = None
     conclusion_by: str | None = Field(default=None, max_length=200)

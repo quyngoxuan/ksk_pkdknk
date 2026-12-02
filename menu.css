@@ -5,6 +5,24 @@
   flex-wrap: wrap;
 }
 
+.app-menu-mobile-header {
+  display: none !important;
+}
+
+.app-menu-toggle {
+  display: none !important;
+  align-items: center;
+  color: #075d3d;
+  background: #fff;
+  border: 1px solid #bfd8cf;
+  border-radius: .45rem;
+  width: 2.55rem;
+  height: 2.25rem;
+  justify-content: center;
+  padding: 0;
+  font-size: 1.15rem;
+}
+
 .app-menu a {
   color: #315560;
   text-decoration: none;
@@ -33,4 +51,126 @@
 
 .app-menu a.active i {
   color: #00695c;
+}
+
+.app-menu-dropdown {
+  position: relative;
+}
+
+.app-menu-dropdown summary {
+  color: #315560;
+  cursor: pointer;
+  font-size: .9rem;
+  font-weight: 650;
+  list-style: none;
+  padding: .5rem .62rem;
+  border-radius: .45rem;
+  transition: color .15s, background .15s;
+  white-space: nowrap;
+}
+
+.app-menu-dropdown summary::-webkit-details-marker {
+  display: none;
+}
+
+.app-menu-dropdown summary i {
+  color: #078473;
+  font-size: 1rem;
+  margin-right: .28rem;
+}
+
+.app-menu-dropdown summary .dropdown-caret {
+  font-size: .72rem;
+  margin: 0 0 0 .38rem;
+  transition: transform .15s;
+}
+
+.app-menu-dropdown:hover summary,
+.app-menu-dropdown.active summary {
+  color: #00695c;
+  background: #e3f3ef;
+}
+
+.app-menu-dropdown.active summary {
+  font-weight: 800;
+}
+
+.app-menu-dropdown[open] .dropdown-caret {
+  transform: rotate(180deg);
+}
+
+.app-menu-dropdown-panel {
+  position: absolute;
+  z-index: 1100;
+  top: calc(100% + .35rem);
+  left: 0;
+  min-width: 15.5rem;
+  padding: .35rem;
+  background: #fff;
+  border: 1px solid #d8e5e1;
+  border-radius: .55rem;
+  box-shadow: 0 .45rem 1.2rem rgba(18, 65, 45, .16);
+}
+
+.app-menu-dropdown-panel a {
+  display: block;
+  padding: .55rem .65rem;
+  white-space: nowrap;
+}
+
+@media (max-width: 767.98px) {
+  .navbar[aria-label="Điều hướng chính"] {
+    margin-bottom: 1rem !important;
+  }
+
+  .app-menu-mobile-header {
+    display: flex !important;
+    align-items: center;
+    justify-content: flex-end;
+    width: 100%;
+  }
+
+  .app-menu-toggle {
+    display: inline-flex !important;
+  }
+
+  .app-menu {
+    display: none;
+    width: 100%;
+    margin-top: .6rem;
+    padding-top: .55rem;
+    border-top: 1px solid #e0ece8;
+    flex-direction: column;
+    align-items: stretch;
+    gap: .15rem;
+  }
+
+  .app-menu.is-open {
+    display: flex;
+  }
+
+  .app-menu > a,
+  .app-menu-dropdown,
+  .app-menu-dropdown summary {
+    width: 100%;
+  }
+
+  .app-menu > a,
+  .app-menu-dropdown summary {
+    display: block;
+    padding: .7rem .72rem;
+  }
+
+  .app-menu-dropdown-panel {
+    position: static;
+    min-width: 0;
+    margin: .1rem 0 .35rem;
+    box-shadow: none;
+    background: #f8fbfa;
+  }
+
+  .app-menu-dropdown-panel a {
+    padding: .62rem .72rem .62rem 1.9rem;
+    white-space: normal;
+  }
 }

@@ -1,0 +1,6 @@
+Nhật ký thay đổi - 2026-12-02
+
+- Đồng bộ mã nguồn và cấu hình mẫu của API KSK, các thay đổi giao diện quản lý khám sức khỏe và các script SQL triển khai.
+- Bổ sung luồng liên thông Bộ Y tế JSON trong công cụ PKNK và bộ SKNN_LIENTHONG để kiểm tra điều kiện liên thông.
+- Không đưa lên Git các file .env, ini.txt, môi trường Python, dữ liệu người dùng, bản build và thư mục tạm.
+- Đối chiếu tài liệu BYT: tài khoản liên thông _api dùng để đăng nhập; sender_id là GLN, receiver_id là TTYQG, version là 1.0.6. Bản PKNK hiện tại còn cần cập nhật cấu hình/gói gửi trước khi thử gửi chính thức.

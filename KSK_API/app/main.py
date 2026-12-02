@@ -1,20 +1,25 @@
-from datetime import date, datetime
+from datetime import date, datetime, time
 from datetime import timedelta
 import asyncio
 from copy import copy
+import hashlib
 import hmac
 from io import BytesIO
+import json
+import logging
 from pathlib import Path
+import re
 import tempfile
+import unicodedata
 from uuid import uuid4
 from xml.etree import ElementTree as ET
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, Response
-from sqlalchemy import func, inspect, text, or_
-from sqlalchemy.exc import IntegrityError
+from fastapi.responses import FileResponse, RedirectResponse, Response
+from sqlalchemy import and_, func, inspect, text, or_
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 from starlette.background import BackgroundTask
 from reportlab.graphics.barcode import code128
@@ -29,12 +34,18 @@ from openpyxl.utils import get_column_letter
 from .config import get_settings
 from .database import SessionLocal, get_db
 from .lienthong import build_envelope, login as lien_thong_login, push as lien_thong_push
-from .word_export import create_administrative_docx, create_campaign_administrative_docx
+from .word_export import (EXAM_REPORT_RESULT_COLUMNS, create_administrative_docx,
+                          create_campaign_administrative_docx, exam_report_values)
 from .models import (AdministrativeProvince, AdministrativeWard, Company, ExamAdditionalHistory, ExamCampaign, ExamClinicalResult, ExamFamilyHistory,
                      ExamKskFieldValue, ExamParaclinicalResult, ExamPersonalHistory, HealthExam,
-                     Icd10Code, KskFacilityProfile, KskXmlFieldDefinition, LienThongBatch, LienThongBatchItem, Patient, PatientExamCampaign)
+                     HealthcareContentGroup, Icd10Code, KskFacilityProfile, KskXmlFieldDefinition, LienThongBatch, LienThongBatchItem, Patient, PatientExamCampaign, ServiceCatalog, DoctorCatalog, TitleCatalog)
 from .schemas import (AdditionalHistoryInput, AdministrativeProvinceRead, AdministrativeWardRead, ClinicalResultInput, CompanyCreate, CompanyRead, DeleteResult,
                       CompanyUpdate, ExamCampaignCreate, ExamCampaignRead, ExamCampaignUpdate, FamilyHistoryInput,
+                      HealthcareContentGroupCreate, HealthcareContentGroupRead, HealthcareContentGroupUpdate,
+                      ServiceCatalogCreate, ServiceCatalogRead, ServiceCatalogUpdate,
+                      DoctorCatalogCreate, DoctorCatalogRead, DoctorCatalogUpdate,
+                      TitleCatalogCreate, TitleCatalogRead, TitleCatalogUpdate,
+                      ServiceExamVisitStatRead,
                       HealthExamCreate, HealthExamDetail, HealthExamRead, HealthExamUpdate,
                       FacilityProfileInput, FacilityProfileRead,
                       KskFieldValueInput, LinkageReadiness, LinkageValidationIssue,
@@ -44,6 +55,7 @@ from .schemas import (AdditionalHistoryInput, AdministrativeProvinceRead, Admini
                       PatientCreate, PatientCreateForCampaign, PatientImportIssue, PatientRead, PatientUpdate, PersonalHistoryInput)
 
 settings = get_settings()
+logger = logging.getLogger("uvicorn.error")
 _batch_cleanup_task: asyncio.Task | None = None
 app = FastAPI(
     title=settings.app_name,
@@ -60,6 +72,21 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(SQLAlchemyError)
+async def database_error_handler(request: Request, exc: SQLAlchemyError):
+    """Return a safe, actionable response when SQL Server is unavailable."""
+    # Keep ODBC/SQL diagnostics in the server log, but never send connection
+    # details or credentials back to the browser.
+    logger.exception("Database error handling %s %s", request.method, request.url.path, exc_info=exc)
+    return Response(
+        content=json.dumps({
+            "detail": "Không thể kết nối cơ sở dữ liệu. Kiểm tra SQL Server và cấu hình DATABASE_URL của API.",
+        }, ensure_ascii=False),
+        status_code=503,
+        media_type="application/json",
+    )
 
 
 @app.on_event("startup")
@@ -111,6 +138,86 @@ def search_icd10(q: str = Query(..., min_length=2, max_length=100), db: Session 
     return [{"code": row.code, "name_vi": row.name_vi} for row in rows]
 
 
+@app.get("/api/v1/healthcare-content-groups", response_model=list[HealthcareContentGroupRead], tags=["Nhóm nội dung khám - Xét nghiệm"])
+def list_healthcare_content_groups(
+    q: str | None = Query(default=None, max_length=100),
+    include_deleted: bool = Query(default=False),
+    db: Session = Depends(get_db),
+):
+    query = db.query(HealthcareContentGroup)
+    if not include_deleted:
+        query = query.filter(HealthcareContentGroup.is_deleted == False)  # noqa: E712
+    if q and q.strip():
+        keyword = f"%{q.strip()}%"
+        query = query.filter(
+            HealthcareContentGroup.code.ilike(keyword)
+            | HealthcareContentGroup.name.ilike(keyword)
+        )
+    return query.order_by(HealthcareContentGroup.sort_order, HealthcareContentGroup.name).all()
+
+
+def get_healthcare_content_group_or_404(db: Session, content_group_id: int) -> HealthcareContentGroup:
+    item = db.get(HealthcareContentGroup, content_group_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Không tìm thấy nhóm nội dung khám/xét nghiệm.")
+    return item
+
+
+def validate_content_group_parent(db: Session, content_group_id: int | None, parent_id: int | None) -> None:
+    if parent_id is None:
+        return
+    if content_group_id and parent_id == content_group_id:
+        raise HTTPException(status_code=422, detail="Nhóm không thể là nhóm cha của chính nó.")
+    parent = db.get(HealthcareContentGroup, parent_id)
+    if not parent or parent.is_deleted:
+        raise HTTPException(status_code=422, detail="Nhóm cha không tồn tại hoặc đã ngừng sử dụng.")
+
+
+@app.post("/api/v1/healthcare-content-groups", response_model=HealthcareContentGroupRead, status_code=status.HTTP_201_CREATED, tags=["Nhóm nội dung khám - Xét nghiệm"])
+def create_healthcare_content_group(payload: HealthcareContentGroupCreate, db: Session = Depends(get_db)):
+    data = payload.model_dump()
+    data["code"] = data["code"].strip()
+    data["name"] = data["name"].strip()
+    validate_content_group_parent(db, None, data["parent_id"])
+    item = HealthcareContentGroup(**data, created_at=datetime.now())
+    db.add(item)
+    commit_or_conflict(db, "Mã nhóm nội dung đã tồn tại.")
+    db.refresh(item)
+    return item
+
+
+@app.put("/api/v1/healthcare-content-groups/{content_group_id}", response_model=HealthcareContentGroupRead, tags=["Nhóm nội dung khám - Xét nghiệm"])
+def update_healthcare_content_group(content_group_id: int, payload: HealthcareContentGroupUpdate, db: Session = Depends(get_db)):
+    item = get_healthcare_content_group_or_404(db, content_group_id)
+    data = payload.model_dump(exclude_unset=True)
+    if "parent_id" in data:
+        validate_content_group_parent(db, content_group_id, data["parent_id"])
+    for field, value in data.items():
+        if field in {"code", "name"} and isinstance(value, str):
+            value = value.strip()
+        setattr(item, field, value)
+    item.updated_at = datetime.now()
+    commit_or_conflict(db, "Mã nhóm nội dung đã tồn tại.")
+    db.refresh(item)
+    return item
+
+
+@app.delete("/api/v1/healthcare-content-groups/{content_group_id}", response_model=HealthcareContentGroupRead, tags=["Nhóm nội dung khám - Xét nghiệm"])
+def delete_healthcare_content_group(content_group_id: int, db: Session = Depends(get_db)):
+    item = get_healthcare_content_group_or_404(db, content_group_id)
+    if db.query(HealthcareContentGroup).filter(
+        HealthcareContentGroup.parent_id == content_group_id,
+        HealthcareContentGroup.is_deleted == False,  # noqa: E712
+    ).first():
+        raise HTTPException(status_code=409, detail="Không thể ngừng nhóm đang có nhóm con.")
+    item.is_deleted = True
+    item.is_active = False
+    item.updated_at = datetime.now()
+    db.commit()
+    db.refresh(item)
+    return item
+
+
 @app.get("/api/v1/dashboard-summary", tags=["Tổng quan"])
 def dashboard_summary(db: Session = Depends(get_db)):
     """Lightweight counters and recent campaigns for the home dashboard."""
@@ -151,6 +258,280 @@ def dashboard_summary(db: Session = Depends(get_db)):
     }
 
 
+@app.get("/api/v1/services", response_model=list[ServiceCatalogRead], tags=["Danh mục dịch vụ"])
+def list_services(q: str | None = Query(default=None, max_length=200), db: Session = Depends(get_db)):
+    query = db.query(ServiceCatalog)
+    if q and q.strip():
+        keyword = f"%{q.strip()}%"
+        query = query.filter(ServiceCatalog.name_service.ilike(keyword) | ServiceCatalog.description.ilike(keyword))
+    return query.order_by(ServiceCatalog.is_active.desc(), ServiceCatalog.name_service).all()
+
+
+def get_service_or_404(db: Session, service_id: int) -> ServiceCatalog:
+    item = db.get(ServiceCatalog, service_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Không tìm thấy dịch vụ.")
+    return item
+
+
+def validate_company_service(db: Session, service_id: int | None, current_service_id: int | None = None) -> None:
+    if service_id is None:
+        return
+    service = get_service_or_404(db, service_id)
+    if not service.is_active and service_id != current_service_id:
+        raise HTTPException(status_code=422, detail="Dịch vụ đã ngừng sử dụng.")
+
+
+@app.post("/api/v1/services", response_model=ServiceCatalogRead, status_code=status.HTTP_201_CREATED, tags=["Danh mục dịch vụ"])
+def create_service(payload: ServiceCatalogCreate, db: Session = Depends(get_db)):
+    item = ServiceCatalog(
+        name_service=payload.name_service.strip(),
+        description=payload.description.strip() if payload.description else None,
+        price_amount=payload.price_amount,
+        is_active=payload.is_active,
+        created_at=datetime.now(),
+    )
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+@app.put("/api/v1/services/{service_id}", response_model=ServiceCatalogRead, tags=["Danh mục dịch vụ"])
+def update_service(service_id: int, payload: ServiceCatalogUpdate, db: Session = Depends(get_db)):
+    item = get_service_or_404(db, service_id)
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        if field in {"name_service", "description"} and isinstance(value, str):
+            value = value.strip() or None
+        setattr(item, field, value)
+    if not item.name_service:
+        raise HTTPException(status_code=422, detail="Tên dịch vụ không được để trống.")
+    item.updated_at = datetime.now()
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+@app.delete("/api/v1/services/{service_id}", response_model=ServiceCatalogRead, tags=["Danh mục dịch vụ"])
+def deactivate_service(service_id: int, db: Session = Depends(get_db)):
+    item = get_service_or_404(db, service_id)
+    item.is_active = False
+    item.updated_at = datetime.now()
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+@app.get("/api/v1/titles", response_model=list[TitleCatalogRead], tags=["Danh mục chức danh"])
+def list_titles(q: str | None = Query(default=None, max_length=200), db: Session = Depends(get_db)):
+    query = db.query(TitleCatalog)
+    if q and q.strip():
+        query = query.filter(TitleCatalog.name_title.ilike(f"%{q.strip()}%"))
+    return query.order_by(TitleCatalog.is_active.desc(), TitleCatalog.name_title).all()
+
+
+def get_title_or_404(db: Session, title_id: int) -> TitleCatalog:
+    item = db.get(TitleCatalog, title_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Không tìm thấy chức danh.")
+    return item
+
+
+@app.post("/api/v1/titles", response_model=TitleCatalogRead, status_code=status.HTTP_201_CREATED, tags=["Danh mục chức danh"])
+def create_title(payload: TitleCatalogCreate, db: Session = Depends(get_db)):
+    name_title = payload.name_title.strip()
+    if not name_title:
+        raise HTTPException(status_code=422, detail="Tên chức danh không được để trống.")
+    item = TitleCatalog(name_title=name_title, is_active=payload.is_active, created_at=datetime.now())
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+@app.put("/api/v1/titles/{title_id}", response_model=TitleCatalogRead, tags=["Danh mục chức danh"])
+def update_title(title_id: int, payload: TitleCatalogUpdate, db: Session = Depends(get_db)):
+    item = get_title_or_404(db, title_id)
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        if field == "name_title" and isinstance(value, str):
+            value = value.strip()
+            if not value:
+                raise HTTPException(status_code=422, detail="Tên chức danh không được để trống.")
+        setattr(item, field, value)
+    item.updated_at = datetime.now()
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+@app.delete("/api/v1/titles/{title_id}", response_model=TitleCatalogRead, tags=["Danh mục chức danh"])
+def deactivate_title(title_id: int, db: Session = Depends(get_db)):
+    item = get_title_or_404(db, title_id)
+    item.is_active = False
+    item.updated_at = datetime.now()
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+@app.get("/api/v1/doctors", response_model=list[DoctorCatalogRead], tags=["Danh mục bác sĩ"])
+def list_doctors(q: str | None = Query(default=None, max_length=200), db: Session = Depends(get_db)):
+    query = db.query(DoctorCatalog)
+    if q and q.strip():
+        query = query.filter(DoctorCatalog.name_doctor.ilike(f"%{q.strip()}%"))
+    return query.order_by(DoctorCatalog.is_active.desc(), DoctorCatalog.name_doctor).all()
+
+
+def get_doctor_or_404(db: Session, doctor_id: int) -> DoctorCatalog:
+    item = db.get(DoctorCatalog, doctor_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Không tìm thấy bác sĩ.")
+    return item
+
+
+def validate_doctor_title(db: Session, title_id: int | None) -> None:
+    if title_id is None:
+        return
+    if not get_title_or_404(db, title_id).is_active:
+        raise HTTPException(status_code=422, detail="Chức danh đã ngừng sử dụng.")
+
+
+@app.post("/api/v1/doctors", response_model=DoctorCatalogRead, status_code=status.HTTP_201_CREATED, tags=["Danh mục bác sĩ"])
+def create_doctor(payload: DoctorCatalogCreate, db: Session = Depends(get_db)):
+    validate_doctor_title(db, payload.title_id)
+    name_doctor = payload.name_doctor.strip()
+    if not name_doctor:
+        raise HTTPException(status_code=422, detail="Tên bác sĩ không được để trống.")
+    item = DoctorCatalog(name_doctor=name_doctor, title_id=payload.title_id, is_active=payload.is_active, created_at=datetime.now())
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+@app.put("/api/v1/doctors/{doctor_id}", response_model=DoctorCatalogRead, tags=["Danh mục bác sĩ"])
+def update_doctor(doctor_id: int, payload: DoctorCatalogUpdate, db: Session = Depends(get_db)):
+    item = get_doctor_or_404(db, doctor_id)
+    values = payload.model_dump(exclude_unset=True)
+    if "title_id" in values:
+        validate_doctor_title(db, values["title_id"])
+    for field, value in values.items():
+        if field == "name_doctor" and isinstance(value, str):
+            value = value.strip()
+            if not value:
+                raise HTTPException(status_code=422, detail="Tên bác sĩ không được để trống.")
+        setattr(item, field, value)
+    item.updated_at = datetime.now()
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+@app.delete("/api/v1/doctors/{doctor_id}", response_model=DoctorCatalogRead, tags=["Danh mục bác sĩ"])
+def deactivate_doctor(doctor_id: int, db: Session = Depends(get_db)):
+    item = get_doctor_or_404(db, doctor_id)
+    item.is_active = False
+    item.updated_at = datetime.now()
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+def get_exam_visit_service_stats(db: Session, from_date: date, to_date: date) -> list[dict[str, object]]:
+    """Count visits by the service selected for the company owning each campaign."""
+    if to_date < from_date:
+        raise HTTPException(status_code=422, detail="Ngày đến phải lớn hơn hoặc bằng ngày từ.")
+    start_at = datetime.combine(from_date, time.min)
+    end_at = datetime.combine(to_date + timedelta(days=1), time.min)
+    count_expression = func.count(HealthExam.exam_id).label("visit_count")
+    rows = (
+        db.query(
+            ServiceCatalog.service_id,
+            ServiceCatalog.name_service,
+            Company.company_id,
+            Company.name.label("company_name"),
+            count_expression,
+        )
+        .outerjoin(Company, Company.service_catalog_id == ServiceCatalog.service_id)
+        .outerjoin(ExamCampaign, ExamCampaign.company_id == Company.company_id)
+        .outerjoin(
+            HealthExam,
+            and_(
+                HealthExam.campaign_id == ExamCampaign.campaign_id,
+                HealthExam.exam_date >= start_at,
+                HealthExam.exam_date < end_at,
+            ),
+        )
+        .group_by(ServiceCatalog.service_id, ServiceCatalog.name_service, Company.company_id, Company.name)
+        .having(func.count(HealthExam.exam_id) > 0)
+        .order_by(ServiceCatalog.name_service, Company.name)
+        .all()
+    )
+    grouped: dict[int, dict[str, object]] = {}
+    for row in rows:
+        service = grouped.setdefault(
+            row.service_id,
+            {"service_id": row.service_id, "service_name": row.name_service, "visit_count": 0, "companies": []},
+        )
+        visit_count = int(row.visit_count or 0)
+        service["visit_count"] = int(service["visit_count"]) + visit_count
+        if row.company_id is not None:
+            service["companies"].append(
+                {"company_id": row.company_id, "company_name": row.company_name, "visit_count": visit_count}
+            )
+    return list(grouped.values())
+
+
+@app.get("/api/v1/reports/exam-visits", response_model=list[ServiceExamVisitStatRead], tags=["Báo cáo"])
+def report_exam_visits(
+    from_date: date = Query(...),
+    to_date: date = Query(...),
+    db: Session = Depends(get_db),
+):
+    return get_exam_visit_service_stats(db, from_date, to_date)
+
+
+@app.get("/api/v1/reports/exam-visits.xlsx", tags=["Báo cáo"])
+def export_exam_visits_excel(
+    from_date: date = Query(...),
+    to_date: date = Query(...),
+    db: Session = Depends(get_db),
+):
+    rows = get_exam_visit_service_stats(db, from_date, to_date)
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "ThongKeLuotKham"
+    sheet.append(["STT", "Tên nhóm / Đơn vị", "Số lượng"])
+    for index, row in enumerate(rows, start=1):
+        sheet.append([index, row["service_name"], row["visit_count"]])
+        for company in row["companies"]:
+            sheet.append(["", f"   - {company['company_name']}", company["visit_count"]])
+    sheet.append(["", "Tổng cộng", sum(int(row["visit_count"] or 0) for row in rows)])
+
+    header_fill = PatternFill("solid", fgColor="198754")
+    for cell in sheet[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = header_fill
+        cell.alignment = Alignment(horizontal="center")
+    for cell in sheet[sheet.max_row]:
+        cell.font = Font(bold=True)
+    sheet.column_dimensions["A"].width = 10
+    sheet.column_dimensions["B"].width = 55
+    sheet.column_dimensions["C"].width = 16
+    for row in sheet.iter_rows(min_row=2, max_row=sheet.max_row, min_col=1, max_col=3):
+        row[0].alignment = Alignment(horizontal="center")
+        row[2].alignment = Alignment(horizontal="right")
+
+    output = BytesIO()
+    workbook.save(output)
+    filename = f"Thong_ke_luot_kham_{from_date:%Y%m%d}_{to_date:%Y%m%d}.xlsx"
+    return Response(
+        content=output.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 def delete_patient_records(db: Session, patient: Patient) -> None:
     """Delete a patient and their dependent exam records in one transaction."""
     exam_ids = [exam_id for (exam_id,) in db.query(HealthExam.exam_id).filter(HealthExam.patient_id == patient.patient_id).all()]
@@ -166,15 +547,20 @@ def delete_exam_records(db: Session, exam_ids: list[int]) -> None:
         return
     # Older deployments may not have the optional linkage-batch tables yet.
     # Do not make ordinary patient/exam deletion depend on that migration.
-    if inspect(db.get_bind()).has_table("LienThongBatchItem"):
-        db.query(LienThongBatchItem).filter(LienThongBatchItem.exam_id.in_(exam_ids)).delete(synchronize_session=False)
-    db.query(ExamFamilyHistory).filter(ExamFamilyHistory.exam_id.in_(exam_ids)).delete(synchronize_session=False)
-    db.query(ExamPersonalHistory).filter(ExamPersonalHistory.exam_id.in_(exam_ids)).delete(synchronize_session=False)
-    db.query(ExamAdditionalHistory).filter(ExamAdditionalHistory.exam_id.in_(exam_ids)).delete(synchronize_session=False)
-    db.query(ExamClinicalResult).filter(ExamClinicalResult.exam_id.in_(exam_ids)).delete(synchronize_session=False)
-    db.query(ExamParaclinicalResult).filter(ExamParaclinicalResult.exam_id.in_(exam_ids)).delete(synchronize_session=False)
-    db.query(ExamKskFieldValue).filter(ExamKskFieldValue.exam_id.in_(exam_ids)).delete(synchronize_session=False)
-    db.query(HealthExam).filter(HealthExam.exam_id.in_(exam_ids)).delete(synchronize_session=False)
+    has_batch_items = inspect(db.get_bind()).has_table("LienThongBatchItem")
+    # SQL Server limits a statement to 2,100 parameters. Keep every chunk in
+    # the caller's existing transaction so a failed import can roll back all.
+    for start in range(0, len(exam_ids), 500):
+        chunk = exam_ids[start:start + 500]
+        if has_batch_items:
+            db.query(LienThongBatchItem).filter(LienThongBatchItem.exam_id.in_(chunk)).delete(synchronize_session=False)
+        db.query(ExamFamilyHistory).filter(ExamFamilyHistory.exam_id.in_(chunk)).delete(synchronize_session=False)
+        db.query(ExamPersonalHistory).filter(ExamPersonalHistory.exam_id.in_(chunk)).delete(synchronize_session=False)
+        db.query(ExamAdditionalHistory).filter(ExamAdditionalHistory.exam_id.in_(chunk)).delete(synchronize_session=False)
+        db.query(ExamClinicalResult).filter(ExamClinicalResult.exam_id.in_(chunk)).delete(synchronize_session=False)
+        db.query(ExamParaclinicalResult).filter(ExamParaclinicalResult.exam_id.in_(chunk)).delete(synchronize_session=False)
+        db.query(ExamKskFieldValue).filter(ExamKskFieldValue.exam_id.in_(chunk)).delete(synchronize_session=False)
+        db.query(HealthExam).filter(HealthExam.exam_id.in_(chunk)).delete(synchronize_session=False)
 
 
 def get_exam_or_404(db: Session, exam_id: int, detailed: bool = False) -> HealthExam:
@@ -190,6 +576,43 @@ def get_exam_or_404(db: Session, exam_id: int, detailed: bool = False) -> Health
     if not exam:
         raise HTTPException(status_code=404, detail="Không tìm thấy lần khám.")
     return exam
+
+
+def get_campaign_exams_for_export(
+    db: Session,
+    campaign_id: int,
+    mst: str,
+    *,
+    detailed: bool = False,
+    patient_ids: list[int] | None = None,
+) -> list[HealthExam]:
+    """Load campaign visits without an oversized SQL Server IN (...) clause."""
+    query = (
+        db.query(HealthExam)
+        .join(
+            PatientExamCampaign,
+            (PatientExamCampaign.patient_id == HealthExam.patient_id)
+            & (PatientExamCampaign.campaign_id == HealthExam.campaign_id),
+        )
+        .join(Patient, Patient.patient_id == HealthExam.patient_id)
+        .filter(
+            HealthExam.campaign_id == campaign_id,
+            PatientExamCampaign.campaign_id == campaign_id,
+            Patient.mst == mst,
+        )
+    )
+    if detailed:
+        query = query.options(
+            selectinload(HealthExam.patient), selectinload(HealthExam.family_history),
+            selectinload(HealthExam.additional_history), selectinload(HealthExam.personal_histories),
+            selectinload(HealthExam.clinical_results), selectinload(HealthExam.paraclinical_results),
+            selectinload(HealthExam.facility), selectinload(HealthExam.ksk_field_values),
+        )
+    # Exporting a 500-record Word part stays below SQL Server's 2,100
+    # parameter ceiling and avoids loading clinical details for other parts.
+    if patient_ids is not None:
+        query = query.filter(HealthExam.patient_id.in_(patient_ids))
+    return query.order_by(HealthExam.exam_id.desc()).all()
 
 
 def commit_or_conflict(db: Session, message: str = "Dữ liệu bị trùng hoặc không hợp lệ."):
@@ -345,6 +768,7 @@ def get_linkage_readiness(exam: HealthExam, db: Session) -> LinkageReadiness:
         "MATINH_CU_TRU": "Mã tỉnh cư trú",
         "MAXA_CU_TRU": "Mã xã cư trú",
         "MA_NGHE_NGHIEP": "Mã nghề nghiệp",
+        "LY_DO_VV": "Lý do khám sức khỏe",
         "MA_CSKCB": "Mã cơ sở khám bệnh, chữa bệnh",
         "MA_GTIN_CSKCB": "Mã GLN cơ sở khám bệnh, chữa bệnh",
         "DOI_TUONG": "Đối tượng khám",
@@ -551,9 +975,118 @@ def build_exam_xml_preview(exam: HealthExam) -> tuple[str, list[str]]:
     return xml, warnings
 
 
+def build_exam_json_preview(exam: HealthExam) -> tuple[dict, list[str]]:
+    """Build the QD 2026 Appendix 02 JSON document for a periodic adult check-up.
+
+    This is deliberately separate from the existing XML builder: the new
+    Ministry gateway accepts ``json/base64`` and its nested JSON field names
+    differ from the legacy XML integration.
+    """
+    values = _standard_values(exam)
+    warnings = ["JSON theo Phụ lục 02 - ví dụ phiếu khám sức khỏe định kỳ cho người trên 18 tuổi; chưa ký số."]
+
+    def value(code: str, fallback: object | None = None) -> str:
+        candidate = values.get(code)
+        if candidate is None or not str(candidate).strip():
+            candidate = fallback
+        return _as_text(candidate)
+
+    exam_day = exam.exam_date.date() if isinstance(exam.exam_date, datetime) else date.today()
+    age = ""
+    if exam.patient.date_of_birth:
+        birth = exam.patient.date_of_birth
+        age = str(exam_day.year - birth.year - ((exam_day.month, exam_day.day) < (birth.month, birth.day)))
+
+    clinical_by_code = {item.examination_code: item for item in exam.clinical_results}
+    def clinical(code: str, field_code: str | None = None) -> str:
+        item = clinical_by_code.get(code)
+        return value(field_code or code, item.result_detail if item else None)
+
+    tests = list(exam.paraclinical_results)
+    test_codes = "; ".join(_as_text(item.test_code) for item in tests if _as_text(item.test_code))
+    test_values = "; ".join(_as_text(item.result_value) for item in tests if _as_text(item.result_value))
+    test_units = "; ".join(_as_text(item.unit) for item in tests if _as_text(item.unit))
+    test_descriptions = "; ".join(_as_text(item.test_name) for item in tests if _as_text(item.test_name))
+
+    payload = {
+        "tren_18": {
+            "thong_tin_hanh_chinh": {
+                "ho_ten": value("HO_TEN"), "gioi_tinh": value("GIOI_TINH"), "ngay_sinh": value("NGAY_SINH"),
+                "tuoi": age, "ma_dan_toc": value("MA_DAN_TOC"), "so_cccd": value("SO_CCCD"),
+                "ngaycap_cccd": value("NGAYCAP_CCCD"), "noicap_cccd": value("NOICAP_CCCD"),
+                "dia_chi": value("DIA_CHI"), "matinh_cu_tru": value("MATINH_CU_TRU"),
+                "maxa_cu_tru": value("MAXA_CU_TRU"), "dien_thoai": value("DIEN_THOAI"),
+                "ma_nghe_nghiep": value("MA_NGHE_NGHIEP"), "noi_cong_tac_hien_tai": value("NOI_LAM_VIEC_HOC_TAP"),
+                "ngay_bat_dau_lam_viec_hien_tai": value("NGAY_BAT_DAU_LAM_VIEC_HIEN_TAI"),
+                "nghe_cong_viec_truoc_day": value("NGHE_CONG_VIEC_TRUOC_DAY"),
+                "thoi_gian_lam_viec_truoc_day_nam": value("THOI_GIAN_LAM_VIEC_TRUOC_DAY_NAM"),
+                "thoi_gian_lam_viec_truoc_day_thang": value("THOI_GIAN_LAM_VIEC_TRUOC_DAY_THANG"),
+                "tu_ngay_lam_viec_truoc_day": value("TU_NGAY_LAM_VIEC_TRUOC_DAY"),
+                "den_ngay_lam_viec_truoc_day": value("DEN_NGAY_LAM_VIEC_TRUOC_DAY"),
+                "nhom_mau": value("NHOM_MAU"), "doi_tuong": value("DOI_TUONG"),
+                "nguon_kinh_phi": value("NGUON_CHI_TRA"),
+            },
+            "thong_tin_chung_ve_lan_kham": {
+                "ma_lk": value("MA_LK", exam.exam_code), "ma_cskcb": value("MA_CSKCB"),
+                "ma_gtin_cskcb": value("MA_GTIN_CSKCB"), "ngay_vao": value("NGAY_VAO"),
+            },
+            "tien_su_benh_tat": {
+                "tien_su_gia_inh": {"tsgd_ma_benh": value("TSGD_MA_BENH")},
+                "tien_su_ban_than": {
+                    "tsbt_ma_benh": value("TSBT_MA_BENH"), "tsbt_nam_phat_hien_benh": value("TSBT_NAM_PHAT_HIEN_BENH"),
+                    "tsbt_ma_benh_nghe_nghiep": value("TSBT_MA_BENH_NGHE_NGHIEP"),
+                    "tsbt_nam_phat_hien_benh_nghe_nghiep": value("TSBT_NAM_PHAT_HIEN_BENH_NGHE_NGHIEP"),
+                },
+                "tien_su_san_phu_khoa_oi_voi_nu": {
+                    "co_kinh_nguyet_nam_bao_nhieu_tuoi": value("CO_KINH_NGUYET_NAM_BAO_NHIEU_TUOI"),
+                    "tinh_chat_kinh_nguyet": value("TINH_CHAT_KINH_NGUYET"), "chu_ky_kinh": value("CHU_KY_KINH"),
+                    "luong_kinh": value("LUONG_KINH"), "dau_bung_kinh": value("DAU_BUNG_KINH"),
+                    "da_lap_gia_dinh": value("DA_LAP_GIA_DINH"), "para": value("PARA"),
+                    "da_tung_mo_san_phu_khoa_chua": value("DA_TUNG_MO_SAN_PHU_KHOA_CHUA"),
+                    "so_lan_mo_san_phu_khoa": value("SO_LAN_MO_SAN_PHU_KHOA"),
+                    "ghi_ro_mo_san_phu_khoa": value("GHI_RO_MO_SAN_PHU_KHOA"),
+                    "dang_ap_dung_bptt_khong": value("DANG_AP_DUNG_BPTT_KHONG"),
+                    "bien_phap_tranh_thai": value("BIEN_PHAP_TRANH_THAI"),
+                },
+            },
+            "kham_the_luc": {
+                "chieu_cao": value("CHIEU_CAO"), "can_nang": value("CAN_NANG"), "chi_so_bmi": value("CHI_SO_BMI"),
+                "mach": value("MACH"), "huyet_ap": value("HUYET_AP"), "kham_the_luc_pl": value("KHAM_THE_LUC_PL"),
+            },
+            "kham_lam_sang": {
+                "noi_khoa": {
+                    "noi_khoa_tuan_hoan": clinical("INTERNAL_CIRCULATION", "NOI_KHOA_TUAN_HOAN"), "noi_khoa_tuan_hoan_pl": value("NOI_KHOA_TUAN_HOAN_PL"),
+                    "noi_khoa_ho_hap": clinical("INTERNAL_RESPIRATORY", "NOI_KHOA_HO_HAP"), "noi_khoa_ho_hap_pl": value("NOI_KHOA_HO_HAP_PL"),
+                    "noi_khoa_tieu_hoa": clinical("INTERNAL_DIGESTIVE", "NOI_KHOA_TIEU_HOA"), "noi_khoa_tieu_hoa_pl": value("NOI_KHOA_TIEU_HOA_PL"),
+                    "noi_khoa_than_tietnieu": clinical("INTERNAL_UROGENITAL", "NOI_KHOA_THAN_TN_SD"), "noi_khoa_than_tietnieu_pl": value("NOI_KHOA_THAN_TN_SD_PL"),
+                    "noi_khoa_noi_tiet": clinical("INTERNAL_ENDOCRINE", "NOI_KHOA_NOI_TIET"), "noi_khoa_noi_tiet_pl": value("NOI_KHOA_NOI_TIET_PL"),
+                    "noi_khoa_co_xuong_khop": clinical("INTERNAL_MUSCULOSKELETAL", "NOI_KHOA_CO_XUONG_KHOP"), "noi_khoa_co_xuong_khop_pl": value("NOI_KHOA_CO_XUONG_KHOP_PL"),
+                    "noi_khoa_than_kinh": clinical("INTERNAL_NEUROLOGY", "NOI_KHOA_THAN_KINH"), "noi_khoa_than_kinh_pl": value("NOI_KHOA_THAN_KINH_PL"),
+                    "noi_khoa_tam_than": clinical("INTERNAL_PSYCHIATRY", "NOI_KHOA_TAM_THAN"), "noi_khoa_tam_than_pl": value("NOI_KHOA_TAM_THAN_PL"),
+                },
+                "ngoai_khoa_da_lieu": {
+                    "ket_qua_kham_ngoai_khoa": clinical("SURGERY", "KET_QUA_KHAM_NGOAI_KHOA"), "kham_ngoai_khoa_pl": value("KHAM_NGOAI_KHOA_PL"),
+                    "ket_qua_kham_da_lieu": clinical("DERMATOLOGY", "KET_QUA_KHAM_DA_LIEU"), "kham_da_lieu_pl": value("KHAM_DA_LIEU_PL"),
+                },
+                "san_phu_khoa": {"ket_qua_kham_san_phu_khoa": clinical("OBSTETRICS", "KET_QUA_KHAM_SAN_PHU_KHOA"), "kham_san_phu_khoa_pl": value("KHAM_SAN_PHU_KHOA_PL")},
+                "mat": {"khong_kinh_mat_phai": value("KHONG_KINH_MAT_PHAI"), "khong_kinh_mat_trai": value("KHONG_KINH_MAT_TRAI"), "co_kinh_mat_phai": value("CO_KINH_MAT_PHAI"), "co_kinh_mat_trai": value("CO_KINH_MAT_TRAI"), "benh_khac_mat": clinical("EYE", "BENH_KHAC_MAT"), "kham_mat_pl": value("KHAM_MAT_PL")},
+                "tai_mui_hong": {"tai_trai_noi_thuong": value("TAI_TRAI_NOI_THUONG"), "tai_trai_noi_tham": value("TAI_TRAI_NOI_THAM"), "tai_phai_noi_thuong": value("TAI_PHAI_NOI_THUONG"), "tai_phai_noi_tham": value("TAI_PHAI_NOI_THAM"), "benh_khac_tai_mui_hong": clinical("ENT", "BENH_TAI_MUI_HONG"), "kham_tai_mui_hong_pl": value("KHAM_TAI_MUI_HONG_PL")},
+                "rang_ham_mat": {"ham_tren": value("HAM_TREN"), "ham_duoi": value("HAM_DUOI"), "benh_khac_rang_ham_mat": clinical("DENTAL", "BENH_RANG_HAM_MAT"), "kham_rang_ham_mat_pl": value("KHAM_RANG_HAM_MAT_PL")},
+            },
+            "kham_can_lam_sang": {"ma_dich_vu": value("MA_DICH_VU", test_codes), "ma_chi_so": value("MA_CHI_SO", test_codes), "gia_tri": value("GIA_TRI", test_values), "don_vi_do": value("DON_VI_DO", test_units), "mo_ta": value("MO_TA", test_descriptions), "ket_luan": value("KET_LUAN")},
+            "ket_luan": {"phan_loai_sk": value("PHAN_LOAI_SK"), "ket_luan_benh": value("KET_LUAN_BENH"), "cac_benh_tat_neu_co": value("CAC_BENH_TAT_NEU_CO"), "cks_nguoi_ket_luan": value("CKS_NGUOI_KET_LUAN"), "cks_benh_vien": value("CKS_BENH_VIEN")},
+        }
+    }
+    if not exam.clinical_results:
+        warnings.append("Hồ sơ chưa có kết quả khám lâm sàng.")
+    if not tests:
+        warnings.append("Hồ sơ chưa có kết quả cận lâm sàng.")
+    return payload, warnings
+
+
 @app.get("/", tags=["Hệ thống"])
 def root():
-    return {"name": settings.app_name, "docs": "/docs", "openapi": "/openapi.json"}
+    return RedirectResponse(url="/main.html", status_code=307)
 
 
 @app.get("/health", tags=["Hệ thống"])
@@ -597,6 +1130,41 @@ def normalize_patient_address(data: dict, db: Session) -> None:
             raise HTTPException(status_code=422, detail="Phường/xã không thuộc tỉnh/thành đã chọn.")
         data["ward_code"] = ward.ward_code
         data["ward"] = ward.ward_name
+
+
+def address_name_key(value: str) -> str:
+    value = unicodedata.normalize("NFD", value.lower().replace("đ", "d"))
+    value = "".join(ch for ch in value if unicodedata.category(ch) != "Mn")
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", value)).strip()
+
+
+def address_lookup_key(value: str) -> str:
+    return re.sub(r"^(?:tinh|thanh pho|tp|phuong|xa|thi tran)\s+", "", address_name_key(value))
+
+
+def import_address_catalog(db: Session):
+    provinces = db.query(AdministrativeProvince).filter(AdministrativeProvince.is_active == True).all()  # noqa: E712
+    wards = db.query(AdministrativeWard).filter(AdministrativeWard.is_active == True).all()  # noqa: E712
+    province_index, ward_index = {}, {}
+    for province in provinces:
+        province_index.setdefault(address_lookup_key(province.province_name), []).append(province)
+    for ward in wards:
+        ward_index.setdefault((ward.province_code, address_lookup_key(ward.ward_name)), []).append(ward)
+    return province_index, ward_index
+
+
+def resolve_import_address(data: dict, catalog) -> None:
+    province_index, ward_index = catalog
+    province_name = (data.get("province") or "").strip()
+    ward_name = (data.get("ward") or "").strip()
+    if not data.get("province_code") and province_name:
+        matches = province_index.get(address_lookup_key(province_name), [])
+        if len(matches) == 1:
+            data["province_code"] = matches[0].province_code
+    if not data.get("ward_code") and ward_name and data.get("province_code"):
+        matches = ward_index.get((data["province_code"], address_lookup_key(ward_name)), [])
+        if len(matches) == 1:
+            data["ward_code"] = matches[0].ward_code
 
 
 @app.post("/api/v1/patients", response_model=PatientRead, status_code=status.HTTP_201_CREATED, tags=["Bệnh nhân"])
@@ -664,6 +1232,7 @@ def import_patients(payload: PatientBulkImport, db: Session = Depends(get_db)):
     if campaign.company_id != company.company_id:
         raise HTTPException(status_code=422, detail="Đợt khám không thuộc đơn vị đã chọn.")
 
+    address_catalog = import_address_catalog(db)
     inserted, linked, skipped, issues = 0, 0, 0, []
     if payload.replace_campaign:
         # Keep master patient records (they may be linked to other campaigns), but
@@ -682,15 +1251,20 @@ def import_patients(payload: PatientBulkImport, db: Session = Depends(get_db)):
                 data = item.model_dump()
                 # The server, not the browser, determines the company tax code.
                 data["mst"] = company.mst
+                resolve_import_address(data, address_catalog)
                 normalize_patient_address(data, db)
                 patient = None
                 if data.get("identity_number"):
-                    patient = db.query(Patient).filter(Patient.identity_number == data["identity_number"]).first()
+                    # A person may work for more than one company.  The
+                    # administrative record is therefore owned by its MST,
+                    # not globally by the CCCD number.  Reuse a record only
+                    # when it belongs to the unit selected for this import.
+                    patient_query = db.query(Patient).filter(Patient.identity_number == data["identity_number"])
+                    patient = (patient_query.filter(Patient.mst == company.mst).first()
+                               if company.mst else patient_query.filter(Patient.mst.is_(None)).first())
                 elif data.get("shs"):
                     patient = db.query(Patient).filter(Patient.shs == data["shs"], Patient.mst == company.mst).first()
 
-                if patient and patient.mst and company.mst and patient.mst != company.mst:
-                    raise ValueError("CCCD/định danh này đang thuộc một đơn vị khác.")
                 if not patient:
                     patient = Patient(**data, created_at=datetime.now())
                     db.add(patient)
@@ -773,8 +1347,9 @@ def list_patients_page(
     q: str | None = Query(default=None, max_length=100),
     mst: str | None = Query(default=None, max_length=30),
     campaign_id: int | None = Query(default=None, gt=0),
+    exam_date: date | None = Query(default=None, description="Lọc theo ngày khám (YYYY-MM-DD)"),
     page: int = Query(default=1, ge=1),
-    page_size: int = Query(default=50, ge=1, le=200),
+    page_size: int = Query(default=50, ge=1, le=500),
     db: Session = Depends(get_db),
 ):
     """Return one page of patients in a campaign, ordered by SHS descending."""
@@ -792,6 +1367,18 @@ def list_patients_page(
             PatientExamCampaign.campaign_id == campaign_id,
         )
         query = query.filter(Patient.patient_id.in_(campaign_patient_ids))
+    if exam_date:
+        start_of_day = datetime.combine(exam_date, time.min)
+        end_of_day = start_of_day + timedelta(days=1)
+        matching_exam_patient_ids = db.query(HealthExam.patient_id).filter(
+            HealthExam.exam_date >= start_of_day,
+            HealthExam.exam_date < end_of_day,
+        )
+        if campaign_id:
+            matching_exam_patient_ids = matching_exam_patient_ids.filter(
+                HealthExam.campaign_id == campaign_id,
+            )
+        query = query.filter(Patient.patient_id.in_(matching_exam_patient_ids))
 
     total = query.count()
     shs_numeric = "TRY_CONVERT(BIGINT, NULLIF(LTRIM(RTRIM([Patients].[SHS])), ''))"
@@ -807,8 +1394,44 @@ def list_patients_page(
         .scalar_subquery()
         .label("exam_date")
     )
+    exam_status_query = db.query(HealthExam.status).filter(
+        HealthExam.patient_id == Patient.patient_id,
+    )
+    if campaign_id:
+        exam_status_query = exam_status_query.filter(
+            HealthExam.campaign_id == campaign_id,
+        )
+    exam_status_value = (
+        exam_status_query.order_by(HealthExam.exam_date.desc(), HealthExam.exam_id.desc())
+        .limit(1)
+        .correlate(Patient)
+        .scalar_subquery()
+        .label("exam_status")
+    )
+    linkage_status_query = db.query(HealthExam.lien_thong_status).filter(
+        HealthExam.patient_id == Patient.patient_id,
+    )
+    if campaign_id:
+        linkage_status_query = linkage_status_query.filter(
+            HealthExam.campaign_id == campaign_id,
+        )
+    linkage_status_value = (
+        linkage_status_query.order_by(HealthExam.exam_date.desc(), HealthExam.exam_id.desc())
+        .limit(1)
+        .correlate(Patient)
+        .scalar_subquery()
+        .label("lien_thong_status")
+    )
+    issued_value = db.query(PatientExamCampaign.document_issued).filter(
+        PatientExamCampaign.patient_id == Patient.patient_id,
+        PatientExamCampaign.campaign_id == campaign_id,
+    ).correlate(Patient).scalar_subquery().label("document_issued")
+    received_value = db.query(PatientExamCampaign.document_received).filter(
+        PatientExamCampaign.patient_id == Patient.patient_id,
+        PatientExamCampaign.campaign_id == campaign_id,
+    ).correlate(Patient).scalar_subquery().label("document_received")
     patient_rows = (
-        query.add_columns(exam_date_value)
+        query.add_columns(exam_date_value, exam_status_value, linkage_status_value, issued_value, received_value)
         .order_by(
             text(f"CASE WHEN {shs_numeric} IS NULL THEN 1 ELSE 0 END ASC"),
             text(f"{shs_numeric} ASC"),
@@ -819,10 +1442,28 @@ def list_patients_page(
         .all()
     )
     patients = []
-    for patient, exam_date in patient_rows:
+    for patient, exam_date, exam_status, lien_thong_status, document_issued, document_received in patient_rows:
         patient.exam_date = exam_date
+        patient.exam_status = exam_status
+        patient.lien_thong_status = lien_thong_status
+        patient.document_issued = bool(document_issued)
+        patient.document_received = bool(document_received)
         patients.append(patient)
     return PatientPage(items=patients, total=total, page=page, page_size=page_size)
+
+
+@app.patch("/api/v1/patients/{patient_id}/campaigns/{campaign_id}/document-handover", tags=["Bệnh nhân"])
+def update_document_handover(patient_id: int, campaign_id: int, payload: dict, db: Session = Depends(get_db)):
+    values = {key: payload[key] for key in ("document_issued", "document_received") if key in payload}
+    if len(values) != 1 or any(type(value) is not bool for value in values.values()):
+        raise HTTPException(status_code=422, detail="Chọn một trạng thái phát hoặc thu hợp lệ.")
+    link = db.query(PatientExamCampaign).filter_by(patient_id=patient_id, campaign_id=campaign_id).first()
+    if not link:
+        raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ trong đợt khám.")
+    for key, value in values.items():
+        setattr(link, key, value)
+    db.commit()
+    return {"document_issued": link.document_issued, "document_received": link.document_received}
 
 
 @app.get("/api/v1/patients/export.xlsx", tags=["Bệnh nhân"])
@@ -892,11 +1533,143 @@ def export_patients_excel(mst: str = Query(..., max_length=30), campaign_id: int
         sheet.column_dimensions[get_column_letter(index)].width = width
     sheet.row_dimensions[1].height = 25
     sheet.row_dimensions[4].height = 30
-    sheet.freeze_panes = "A5"
+    # Keep the title/header rows and the five identifying columns visible
+    # while the user scrolls through detailed examination-result columns.
+    sheet.freeze_panes = "F5"
     sheet.auto_filter.ref = f"A4:H{max(4, len(patients) + 4)}"
     output = BytesIO()
     workbook.save(output)
     filename = f"DanhSachKSK_{campaign.campaign_id}.xlsx"
+    return Response(content=output.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": f'attachment; filename="{filename}"'})
+
+
+@app.get("/api/v1/patients/export-results.xlsx", tags=["Bệnh nhân"])
+def export_patients_results_excel(mst: str = Query(..., max_length=30), campaign_id: int = Query(..., gt=0), db: Session = Depends(get_db)):
+    """Export the campaign list together with the values shown in the PKNK A4 result report."""
+    company = db.query(Company).filter(Company.mst == mst).first()
+    if not company:
+        raise HTTPException(status_code=404, detail="Không tìm thấy đơn vị theo MST.")
+    campaign = get_exam_campaign_or_404(db, campaign_id)
+    if campaign.company_id != company.company_id:
+        raise HTTPException(status_code=422, detail="Đợt khám không thuộc đơn vị đã chọn.")
+
+    patients = (db.query(Patient)
+                .join(PatientExamCampaign, PatientExamCampaign.patient_id == Patient.patient_id)
+                .filter(PatientExamCampaign.campaign_id == campaign_id, Patient.mst == mst)
+                .order_by(
+                    text("CASE WHEN TRY_CONVERT(BIGINT, NULLIF(LTRIM(RTRIM([Patients].[SHS])), '')) IS NULL THEN 1 ELSE 0 END ASC"),
+                    text("TRY_CONVERT(BIGINT, NULLIF(LTRIM(RTRIM([Patients].[SHS])), '')) ASC"),
+                    Patient.shs.asc(),
+                    Patient.patient_id.asc(),
+                ).all())
+    exams = get_campaign_exams_for_export(db, campaign_id, mst, detailed=True)
+    exam_by_patient: dict[int, HealthExam] = {}
+    for exam in exams:
+        exam_by_patient.setdefault(exam.patient_id, exam)
+
+    # The result-list workbook is a compact clinical report, not the
+    # administrative list. Keep its identifying columns first, then show the
+    # conclusion fields before the detailed examination values.
+    base_headers = ["STT", "SHS", "HỌ VÀ TÊN", "GIỚI", "NGÀY SINH"]
+    results_by_patient = {
+        patient.patient_id: exam_report_values(
+            exam_by_patient[patient.patient_id],
+            include_normal_internal=False,
+            include_hearing_measurements=False,
+        )
+        if patient.patient_id in exam_by_patient else {}
+        for patient in patients
+    }
+    conclusion_result_keys = (
+        "health_classification",
+        "health_status",
+        "health_consultation",
+    )
+    result_column_order = (
+        *(item for item in EXAM_REPORT_RESULT_COLUMNS if item[0] in conclusion_result_keys),
+        *(item for item in EXAM_REPORT_RESULT_COLUMNS if item[0] not in conclusion_result_keys),
+    )
+    active_result_columns = [
+        (key, label)
+        for key, label in result_column_order
+        if any(results_by_patient[patient.patient_id].get(key) for patient in patients)
+    ]
+    result_headers = [label.upper() for _, label in active_result_columns]
+    headers = base_headers + result_headers
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "Danh sách Kết quả"
+    last_column = get_column_letter(len(headers))
+    sheet.merge_cells(f"A1:{last_column}1")
+    sheet["A1"] = f"DANH SÁCH KẾT QUẢ KHÁM SỨC KHỎE {company.name.upper()}"
+    sheet["A1"].font = Font(name="Arial", size=14, bold=True)
+    sheet["A1"].alignment = Alignment(horizontal="center")
+    sheet.merge_cells(f"A2:{last_column}2")
+    sheet["A2"] = f"Đợt khám: {campaign.campaign_name}    |    MST: {company.mst}"
+    sheet["A2"].font = Font(name="Arial", size=10, italic=True)
+    sheet["A2"].alignment = Alignment(horizontal="center")
+    for column, value in enumerate(headers, 1):
+        cell = sheet.cell(row=4, column=column, value=value)
+        cell.font = Font(name="Arial", size=10, bold=True)
+        cell.fill = PatternFill("solid", fgColor="D9EAD3")
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    thin = Side(style="thin", color="808080")
+    non_empty_counts = [0] * len(headers)
+    for row_index, patient in enumerate(patients, 5):
+        exam = exam_by_patient.get(patient.patient_id)
+        results = results_by_patient[patient.patient_id]
+        values = [
+            row_index - 4,
+            patient.shs or "",
+            patient.full_name,
+            "Nam" if patient.gender == 1 else "Nữ" if patient.gender == 2 else "",
+            patient.date_of_birth,
+            *[results.get(key, "") for key, _ in active_result_columns],
+        ]
+        for column, value in enumerate(values, 1):
+            cell = sheet.cell(row=row_index, column=column, value=value)
+            cell.font = Font(name="Arial", size=10)
+            cell.alignment = Alignment(vertical="center", wrap_text=True)
+            if column in (1, 2, 4):
+                cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            cell.border = Border(top=thin, bottom=thin, left=thin, right=thin)
+            if value is not None and str(value).strip():
+                non_empty_counts[column - 1] += 1
+        sheet.cell(row=row_index, column=5).number_format = "dd/mm/yyyy"
+    data_end_row = len(patients) + 4
+    count_row = data_end_row + 1
+    for column, count in enumerate(non_empty_counts, 1):
+        cell = sheet.cell(row=count_row, column=column, value=count)
+        cell.font = Font(name="Arial", size=10, bold=True)
+        cell.fill = PatternFill("solid", fgColor="F4CCCC")
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+        cell.border = Border(top=thin, bottom=thin, left=thin, right=thin)
+    for row in sheet.iter_rows(min_row=4, max_row=count_row, min_col=1, max_col=len(headers)):
+        for cell in row:
+            cell.border = Border(top=thin, bottom=thin, left=thin, right=thin)
+    result_widths = {
+        "height_cm": 16, "weight_kg": 16, "bmi": 12, "pulse_per_minute": 18,
+        "blood_pressure_systolic": 10, "blood_pressure_diastolic": 14,
+        "internal_medicine": 34, "surgery": 26, "eye": 30, "ent": 26,
+        "dental": 28, "dermatology": 24, "obstetrics": 26,
+        "hematology": 34, "blood_biochemistry": 30, "urinalysis": 34,
+        "chest_xray": 26, "saob": 26, "satg": 26, "satv": 26, "ecg": 26,
+        "paps": 24, "other_tests": 34, "health_classification": 14,
+        "health_status": 42, "health_consultation": 42,
+    }
+    widths = [8, 10, 34, 12, 14] + [
+        result_widths[key] for key, _ in active_result_columns
+    ]
+    for index, width in enumerate(widths, 1):
+        sheet.column_dimensions[get_column_letter(index)].width = width
+    sheet.row_dimensions[1].height = 25
+    sheet.row_dimensions[4].height = 38
+    sheet.row_dimensions[count_row].height = 22
+    sheet.freeze_panes = "A5"
+    sheet.auto_filter.ref = f"A4:{last_column}{max(4, len(patients) + 4)}"
+    output = BytesIO()
+    workbook.save(output)
+    filename = f"DanhSachKetQuaKSK_{company.mst}.xlsx"
     return Response(content=output.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
@@ -1264,6 +2037,7 @@ def download_patient_campaign_barcode_pdf(patient_id: int, campaign_id: int, db:
 
 @app.post("/api/v1/companies", response_model=CompanyRead, status_code=status.HTTP_201_CREATED, tags=["Đơn vị"])
 def create_company(payload: CompanyCreate, db: Session = Depends(get_db)):
+    validate_company_service(db, payload.service_catalog_id)
     company = Company(**payload.model_dump(), created_at=datetime.now())
     db.add(company)
     commit_or_conflict(db, "Mã số thuế đã tồn tại.")
@@ -1287,6 +2061,12 @@ def read_company(company_id: int, db: Session = Depends(get_db)):
 @app.patch("/api/v1/companies/{company_id}", response_model=CompanyRead, tags=["Đơn vị"])
 def update_company(company_id: int, payload: CompanyUpdate, db: Session = Depends(get_db)):
     company = get_company_or_404(db, company_id)
+    if "mst" in payload.model_fields_set and not (payload.mst or "").strip():
+        raise HTTPException(status_code=422, detail="Mã số thuế không được để trống.")
+    if "service_catalog_id" in payload.model_fields_set and payload.service_catalog_id is None:
+        raise HTTPException(status_code=422, detail="Dịch vụ không được để trống.")
+    if "service_catalog_id" in payload.model_fields_set:
+        validate_company_service(db, payload.service_catalog_id, company.service_catalog_id)
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(company, field, value)
     company.updated_at = datetime.now()
@@ -1686,7 +2466,12 @@ def download_exam_word_a4(exam_id: int, db: Session = Depends(get_db)):
 
 
 @app.get("/api/v1/exam-campaigns/{campaign_id}/word-a4-all", tags=["Đợt khám"])
-def download_campaign_word_a4(campaign_id: int, mst: str = Query(..., max_length=30), db: Session = Depends(get_db)):
+def download_campaign_word_a4(
+    campaign_id: int,
+    mst: str = Query(..., max_length=30),
+    db: Session = Depends(get_db),
+    include_conclusion: bool = False,
+):
     """Download one Word document containing an A4 form for every campaign patient."""
     company = db.query(Company).filter(Company.mst == mst).first()
     if not company:
@@ -1694,7 +2479,12 @@ def download_campaign_word_a4(campaign_id: int, mst: str = Query(..., max_length
     campaign = get_exam_campaign_or_404(db, campaign_id)
     if campaign.company_id != company.company_id:
         raise HTTPException(status_code=422, detail="Đợt khám không thuộc đơn vị đã chọn.")
-    template_path = WEB_ROOT / "Mẫu KSK TT25" / "Mau 03 TT 25 (30.06.2026) KSK tu du 18_A4.docx"
+    template_name = (
+        "Mau 03 TT 25 (30.06.2026) KSK tu du 18_A4_PKNK.docx"
+        if include_conclusion
+        else "Mau 03 TT 25 (30.06.2026) KSK tu du 18_A4.docx"
+    )
+    template_path = WEB_ROOT / "Mẫu KSK TT25" / template_name
     if not template_path.is_file():
         raise HTTPException(status_code=500, detail="Không tìm thấy file mẫu Word A4 trên máy chủ.")
 
@@ -1712,60 +2502,75 @@ def download_campaign_word_a4(campaign_id: int, mst: str = Query(..., max_length
     if not patients:
         raise HTTPException(status_code=404, detail="Đợt khám chưa có hồ sơ bệnh nhân để xuất.")
 
-    patient_ids = [patient.patient_id for patient in patients]
-    exams = (
-        db.query(HealthExam)
-        .filter(HealthExam.campaign_id == campaign_id, HealthExam.patient_id.in_(patient_ids))
-        .order_by(HealthExam.exam_id.desc())
-        .all()
-    )
+    exams = get_campaign_exams_for_export(db, campaign_id, mst, detailed=True)
     exam_by_patient = {}
     for exam in exams:
         exam_by_patient.setdefault(exam.patient_id, exam)
 
+    # The result/conclusion form is only valid for visits explicitly completed
+    # from tab 6.  Do not create draft visits or include unfinished records.
+    if include_conclusion:
+        completed_patient_ids = {
+            patient_id
+            for patient_id, exam in exam_by_patient.items()
+            if str(exam.status or "").strip().casefold() == "completed"
+        }
+        patients = [
+            patient for patient in patients if patient.patient_id in completed_patient_ids
+        ]
+        exam_by_patient = {
+            patient_id: exam
+            for patient_id, exam in exam_by_patient.items()
+            if patient_id in completed_patient_ids
+        }
+        if not patients:
+            raise HTTPException(
+                status_code=404,
+                detail="Đợt khám chưa có hồ sơ nào đã Hoàn thành để xuất Phiếu A4 - Kết quả.",
+            )
+
     # Match the existing barcode workflow: allocate a draft visit/MaHS for
     # campaign patients that do not yet have an exam, so every exported form
     # carries its real barcode and can be opened later from the list.
-    now = datetime.now()
-    for patient in patients:
-        if patient.patient_id not in exam_by_patient:
-            exam = HealthExam(
-                patient_id=patient.patient_id,
-                campaign_id=campaign_id,
-                exam_code=f"TMP-{uuid4().hex[:24]}",
-                exam_date=now,
-                status="Draft",
-                created_at=now,
-            )
-            db.add(exam)
-            db.flush()
-            exam.exam_code = make_exam_code(exam)
-            exam_by_patient[patient.patient_id] = exam
-    db.commit()
+    if not include_conclusion:
+        now = datetime.now()
+        for patient in patients:
+            if patient.patient_id not in exam_by_patient:
+                exam = HealthExam(
+                    patient_id=patient.patient_id,
+                    campaign_id=campaign_id,
+                    exam_code=f"TMP-{uuid4().hex[:24]}",
+                    exam_date=now,
+                    status="Draft",
+                    created_at=now,
+                )
+                db.add(exam)
+                db.flush()
+                exam.exam_code = make_exam_code(exam)
+                exam_by_patient[patient.patient_id] = exam
+        db.commit()
 
-    detailed_exams = (
-        db.query(HealthExam)
-        .options(
-            selectinload(HealthExam.patient), selectinload(HealthExam.family_history),
-            selectinload(HealthExam.additional_history), selectinload(HealthExam.personal_histories),
-            selectinload(HealthExam.clinical_results), selectinload(HealthExam.paraclinical_results),
-            selectinload(HealthExam.facility), selectinload(HealthExam.ksk_field_values),
-        )
-        .filter(HealthExam.exam_id.in_([exam.exam_id for exam in exam_by_patient.values()]))
-        .all()
-    )
-    detailed_by_patient = {exam.patient_id: exam for exam in detailed_exams}
+    detailed_by_patient = exam_by_patient
 
     with tempfile.NamedTemporaryFile(prefix=f"KSK_A4_Campaign_{campaign_id}_", suffix=".docx", delete=False) as temporary_file:
         output_path = Path(temporary_file.name)
     try:
         records = [(patient, detailed_by_patient[patient.patient_id]) for patient in patients]
-        create_campaign_administrative_docx(template_path, output_path, records)
+        create_campaign_administrative_docx(
+            template_path,
+            output_path,
+            records,
+            include_conclusion=include_conclusion,
+        )
     except Exception as error:
         output_path.unlink(missing_ok=True)
         raise HTTPException(status_code=500, detail=f"Không tạo được file Word A4 gộp: {error}")
 
-    filename = f"Phieu_KSK_A4_Dot_{campaign_id}.docx"
+    filename = (
+        f"Phieu_KSK_A4_Ket_Qua_Dot_{company.mst}.docx"
+        if include_conclusion
+        else f"Phieu_KSK_A4_Dot_{campaign_id}.docx"
+    )
     return FileResponse(
         output_path,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -1774,9 +2579,25 @@ def download_campaign_word_a4(campaign_id: int, mst: str = Query(..., max_length
     )
 
 
+@app.get("/api/v1/exam-campaigns/{campaign_id}/word-a4-results-all", tags=["Đợt khám"])
+def download_campaign_word_a4_results(
+    campaign_id: int,
+    mst: str = Query(..., max_length=30),
+    db: Session = Depends(get_db),
+):
+    """Download the PKNK A4 template with results/conclusion for every campaign patient."""
+    return download_campaign_word_a4(campaign_id, mst, db, include_conclusion=True)
+
+
 @app.get("/api/v1/exam-campaigns/{campaign_id}/word-all", tags=["Đợt khám"])
-def download_campaign_word(campaign_id: int, mst: str = Query(..., max_length=30), db: Session = Depends(get_db)):
-    """Download one Word document containing the standard form for every campaign patient."""
+def download_campaign_word(
+    campaign_id: int,
+    mst: str = Query(..., max_length=30),
+    part: int = Query(default=1, ge=1),
+    page_size: int = Query(default=500, ge=1, le=500),
+    db: Session = Depends(get_db),
+):
+    """Download one 500-record Word part of the standard campaign form."""
     company = db.query(Company).filter(Company.mst == mst).first()
     if not company:
         raise HTTPException(status_code=404, detail="Không tìm thấy đơn vị theo MST.")
@@ -1787,7 +2608,7 @@ def download_campaign_word(campaign_id: int, mst: str = Query(..., max_length=30
     if not template_path.is_file():
         raise HTTPException(status_code=500, detail="Không tìm thấy file mẫu Word trên máy chủ.")
 
-    patients = (
+    all_patients = (
         db.query(Patient)
         .join(PatientExamCampaign, PatientExamCampaign.patient_id == Patient.patient_id)
         .filter(PatientExamCampaign.campaign_id == campaign_id, Patient.mst == mst)
@@ -1798,15 +2619,20 @@ def download_campaign_word(campaign_id: int, mst: str = Query(..., max_length=30
         )
         .all()
     )
-    if not patients:
+    if not all_patients:
         raise HTTPException(status_code=404, detail="Đợt khám chưa có hồ sơ bệnh nhân để xuất.")
+    total_parts = (len(all_patients) + page_size - 1) // page_size
+    if part > total_parts:
+        raise HTTPException(status_code=404, detail="Phần file cần xuất không tồn tại.")
+    start_index = (part - 1) * page_size
+    patients = all_patients[start_index : start_index + page_size]
 
-    patient_ids = [patient.patient_id for patient in patients]
-    exams = (
-        db.query(HealthExam)
-        .filter(HealthExam.campaign_id == campaign_id, HealthExam.patient_id.in_(patient_ids))
-        .order_by(HealthExam.exam_id.desc())
-        .all()
+    exams = get_campaign_exams_for_export(
+        db,
+        campaign_id,
+        mst,
+        detailed=True,
+        patient_ids=[patient.patient_id for patient in patients],
     )
     exam_by_patient = {}
     for exam in exams:
@@ -1830,18 +2656,7 @@ def download_campaign_word(campaign_id: int, mst: str = Query(..., max_length=30
             exam_by_patient[patient.patient_id] = exam
     db.commit()
 
-    detailed_exams = (
-        db.query(HealthExam)
-        .options(
-            selectinload(HealthExam.patient), selectinload(HealthExam.family_history),
-            selectinload(HealthExam.additional_history), selectinload(HealthExam.personal_histories),
-            selectinload(HealthExam.clinical_results), selectinload(HealthExam.paraclinical_results),
-            selectinload(HealthExam.facility), selectinload(HealthExam.ksk_field_values),
-        )
-        .filter(HealthExam.exam_id.in_([exam.exam_id for exam in exam_by_patient.values()]))
-        .all()
-    )
-    detailed_by_patient = {exam.patient_id: exam for exam in detailed_exams}
+    detailed_by_patient = exam_by_patient
 
     with tempfile.NamedTemporaryFile(prefix=f"KSK_Word_Campaign_{campaign_id}_", suffix=".docx", delete=False) as temporary_file:
         output_path = Path(temporary_file.name)
@@ -1852,13 +2667,20 @@ def download_campaign_word(campaign_id: int, mst: str = Query(..., max_length=30
         output_path.unlink(missing_ok=True)
         raise HTTPException(status_code=500, detail=f"Không tạo được file Word gộp: {error}")
 
-    filename = f"Phieu_KSK_Dot_{campaign_id}.docx"
-    return FileResponse(
+    filename = (
+        f"Phieu_KSK_Dot_{campaign_id}_Phan_{part:02d}.docx"
+        if total_parts > 1
+        else f"Phieu_KSK_Dot_{campaign_id}.docx"
+    )
+    response = FileResponse(
         output_path,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         filename=filename,
         background=BackgroundTask(output_path.unlink, missing_ok=True),
     )
+    response.headers["X-KSK-Total-Parts"] = str(total_parts)
+    response.headers["X-KSK-Current-Part"] = str(part)
+    return response
 
 
 @app.get("/api/v1/exam-campaigns/{campaign_id}/word-photo-all", tags=["Đợt khám"])
@@ -1888,13 +2710,7 @@ def download_campaign_word_with_photo(campaign_id: int, mst: str = Query(..., ma
     if not patients:
         raise HTTPException(status_code=404, detail="Đợt khám chưa có hồ sơ bệnh nhân để xuất.")
 
-    patient_ids = [patient.patient_id for patient in patients]
-    exams = (
-        db.query(HealthExam)
-        .filter(HealthExam.campaign_id == campaign_id, HealthExam.patient_id.in_(patient_ids))
-        .order_by(HealthExam.exam_id.desc())
-        .all()
-    )
+    exams = get_campaign_exams_for_export(db, campaign_id, mst, detailed=True)
     exam_by_patient = {}
     for exam in exams:
         exam_by_patient.setdefault(exam.patient_id, exam)
@@ -1917,18 +2733,7 @@ def download_campaign_word_with_photo(campaign_id: int, mst: str = Query(..., ma
             exam_by_patient[patient.patient_id] = exam
     db.commit()
 
-    detailed_exams = (
-        db.query(HealthExam)
-        .options(
-            selectinload(HealthExam.patient), selectinload(HealthExam.family_history),
-            selectinload(HealthExam.additional_history), selectinload(HealthExam.personal_histories),
-            selectinload(HealthExam.clinical_results), selectinload(HealthExam.paraclinical_results),
-            selectinload(HealthExam.facility), selectinload(HealthExam.ksk_field_values),
-        )
-        .filter(HealthExam.exam_id.in_([exam.exam_id for exam in exam_by_patient.values()]))
-        .all()
-    )
-    detailed_by_patient = {exam.patient_id: exam for exam in detailed_exams}
+    detailed_by_patient = exam_by_patient
 
     with tempfile.NamedTemporaryFile(prefix=f"KSK_Word_Photo_Campaign_{campaign_id}_", suffix=".docx", delete=False) as temporary_file:
         output_path = Path(temporary_file.name)
@@ -1950,9 +2755,9 @@ def download_campaign_word_with_photo(campaign_id: int, mst: str = Query(..., ma
 
 @app.get("/api/v1/exams/{exam_id}/word-a4-conclusion", tags=["Lần khám"])
 def download_exam_word_a4_with_conclusion(exam_id: int, db: Session = Depends(get_db)):
-    """Download the A4 form with conclusion and conclusion date appended."""
+    """Download the PKNK A4 form with the saved examination summary and conclusion."""
     exam = get_exam_or_404(db, exam_id, detailed=True)
-    template_path = WEB_ROOT / "Mẫu KSK TT25" / "Mau 03 TT 25 (30.06.2026) KSK tu du 18_A4.docx"
+    template_path = WEB_ROOT / "Mẫu KSK TT25" / "Mau 03 TT 25 (30.06.2026) KSK tu du 18_A4_PKNK.docx"
     if not template_path.is_file():
         raise HTTPException(status_code=500, detail="Không tìm thấy file mẫu Word A4 trên máy chủ.")
     with tempfile.NamedTemporaryFile(prefix=f"KSK_A4_CONCLUSION_{exam.exam_id}_", suffix=".docx", delete=False) as temporary_file:
@@ -1962,7 +2767,13 @@ def download_exam_word_a4_with_conclusion(exam_id: int, db: Session = Depends(ge
     except Exception as error:
         output_path.unlink(missing_ok=True)
         raise HTTPException(status_code=500, detail=f"Không tạo được phiếu Word A4 có kết luận: {error}")
-    filename = f"Phieu_KSK_A4_Ket_Luan_{exam.exam_code or exam.exam_id}.docx"
+    exam_code = str(exam.exam_code or exam.exam_id).removeprefix("KSK-")
+    patient_name = unicodedata.normalize("NFD", exam.patient.full_name or "Ho_so")
+    patient_name = "".join(character for character in patient_name if unicodedata.category(character) != "Mn")
+    patient_name = patient_name.replace("đ", "d").replace("Đ", "D")
+    patient_name = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", patient_name)
+    patient_name = " ".join(patient_name.split()) or "Ho_so"
+    filename = f"Phieu_KSK_A4_{exam_code}_{patient_name}.docx"
     return FileResponse(
         output_path,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -2006,18 +2817,52 @@ def list_patient_exams(patient_id: int, db: Session = Depends(get_db)):
 
 
 @app.get("/api/v1/exam-campaigns/{campaign_id}/exams", tags=["Liên thông HSSK"])
-def list_campaign_exams(campaign_id: int, company_id: int = Query(..., gt=0), db: Session = Depends(get_db)):
+def list_campaign_exams(
+    campaign_id: int,
+    company_id: int = Query(..., gt=0),
+    exam_date: date | None = Query(default=None, description="Filter HealthExams.ExamDate (YYYY-MM-DD)"),
+    db: Session = Depends(get_db),
+):
     campaign = get_exam_campaign_or_404(db, campaign_id)
     if campaign.company_id != company_id:
         raise HTTPException(status_code=422, detail="Đợt khám không thuộc đơn vị đã chọn.")
-    exams = (db.query(HealthExam)
+    shs_numeric = "TRY_CONVERT(BIGINT, NULLIF(LTRIM(RTRIM([Patients].[SHS])), ''))"
+    query = (db.query(HealthExam)
              .options(selectinload(HealthExam.patient), selectinload(HealthExam.family_history),
                       selectinload(HealthExam.additional_history), selectinload(HealthExam.personal_histories),
                       selectinload(HealthExam.clinical_results), selectinload(HealthExam.paraclinical_results),
                       selectinload(HealthExam.facility), selectinload(HealthExam.ksk_field_values))
              .filter(HealthExam.campaign_id == campaign_id)
-             .order_by(HealthExam.exam_date.desc(), HealthExam.exam_id.desc())
+             .join(Patient, Patient.patient_id == HealthExam.patient_id))
+    if exam_date is not None:
+        start_of_day = datetime.combine(exam_date, time.min)
+        end_of_day = start_of_day + timedelta(days=1)
+        query = query.filter(
+            HealthExam.exam_date >= start_of_day,
+            HealthExam.exam_date < end_of_day,
+        )
+    exams = (query
+             .order_by(
+                 text(f"CASE WHEN {shs_numeric} IS NULL THEN 1 ELSE 0 END"),
+                 text(shs_numeric),
+                 Patient.shs,
+                 HealthExam.exam_id,
+             )
              .all())
+    # A record may have been accepted previously and later changed, which moves
+    # its current state to NeedResend.  Keep this history separate from the
+    # current state so the desktop can show that it was successfully pushed.
+    success_exam_ids: set[int] = set()
+    if exams and inspect(db.get_bind()).has_table("LienThongBatchItem"):
+        success_exam_ids = {
+            exam_id for (exam_id,) in db.query(LienThongBatchItem.exam_id)
+            .filter(
+                LienThongBatchItem.exam_id.in_([exam.exam_id for exam in exams]),
+                LienThongBatchItem.status == "Success",
+            )
+            .distinct()
+            .all()
+        }
     result = []
     for exam in exams:
         readiness = get_linkage_readiness(exam, db)
@@ -2028,6 +2873,8 @@ def list_campaign_exams(campaign_id: int, company_id: int = Query(..., gt=0), db
             "exam_code": exam.exam_code,
             "exam_date": exam.exam_date,
             "status": exam.status,
+            "lien_thong_status": exam.lien_thong_status,
+            "lien_thong_successful": exam.lien_thong_status == "Linked" or exam.exam_id in success_exam_ids,
             "patient_name": exam.patient.full_name,
             "shs": exam.patient.shs,
             "mst": exam.patient.mst,
@@ -2137,6 +2984,26 @@ def preview_exam_linkage_xml(exam_id: int, campaign_id: int = Query(..., gt=0), 
     }
 
 
+@app.get("/api/v1/exams/{exam_id}/lien-thong/json-preview", tags=["Liên thông HSSK"])
+def preview_exam_linkage_json(exam_id: int, campaign_id: int = Query(..., gt=0), db: Session = Depends(get_db)):
+    """Build the unsigned JSON document required by the new Ministry data gateway."""
+    exam = get_exam_or_404(db, exam_id, detailed=True)
+    if exam.campaign_id != campaign_id:
+        raise HTTPException(status_code=422, detail="Lần khám không thuộc đợt khám đang chọn.")
+    if _adult_form_code(exam) != "ADULT":
+        raise HTTPException(status_code=422, detail="Mẫu JSON mới hiện hỗ trợ hồ sơ từ đủ 18 tuổi.")
+    payload, warnings = build_exam_json_preview(exam)
+    readiness = get_linkage_readiness(exam, db)
+    return {
+        "exam_id": exam.exam_id,
+        "campaign_id": exam.campaign_id,
+        "ready": readiness.ready,
+        "payload": payload,
+        "warnings": warnings,
+        "readiness_errors": [issue.model_dump() for issue in readiness.errors],
+    }
+
+
 @app.get("/api/v1/exams/{exam_id}/lien-thong/fields", response_model=list[KskFieldValueInput], tags=["Liên thông HSSK"])
 def list_exam_linkage_fields(exam_id: int, db: Session = Depends(get_db)):
     exam = get_exam_or_404(db, exam_id, detailed=True)
@@ -2239,8 +3106,89 @@ def lien_thong_push_data(payload: LienThongPushRequest):
     return lien_thong_push(envelope, settings)
 
 
+def linkage_push_is_accepted(result: dict) -> bool:
+    """Only mark an exam as linked after the remote gateway explicitly accepts it."""
+    push_result = result.get("push") if isinstance(result, dict) else None
+    if not isinstance(push_result, dict) or not 200 <= int(push_result.get("status_code", 0)) < 300:
+        return False
+    body = push_result.get("body")
+    if not isinstance(body, dict):
+        return True
+    if body.get("success") is False:
+        return False
+    remote_code = body.get("code")
+    if remote_code is None:
+        return True
+    return str(remote_code).strip().lower() in {"0", "200", "201", "success", "ok"}
+
+
+def linkage_transaction_code(result: dict) -> str | None:
+    """Read a transaction identifier from common HSSK response layouts."""
+    body = result.get("push", {}).get("body") if isinstance(result, dict) else None
+    values = [body]
+    if isinstance(body, dict):
+        values.append(body.get("data"))
+    for value in values:
+        if not isinstance(value, dict):
+            continue
+        for key in ("transaction_code", "transactionCode", "transaction_id", "transactionId", "ma_giao_dich"):
+            candidate = value.get(key)
+            if candidate is not None and str(candidate).strip():
+                return str(candidate).strip()[:100]
+    return None
+
+
+def record_single_linkage_success(exam: HealthExam, envelope: dict, result: dict, db: Session) -> None:
+    """Persist the outcome of the single-record browser linkage workflow."""
+    now = datetime.now()
+    message_id = str(envelope["header"]["msg_id"])[:100]
+    transaction_code = linkage_transaction_code(result)
+    response_payload = json.dumps(result, ensure_ascii=False, default=str)
+    xml_sha256 = hashlib.sha256(envelope["data"].encode("ascii")).hexdigest()
+    batch_item_id = None
+
+    # Keep the same audit trail as the desktop batch workflow when the optional
+    # batch tables have been deployed. The HealthExams update still works on an
+    # older installation where those tables are not present.
+    if inspect(db.get_bind()).has_table("LienThongBatch") and inspect(db.get_bind()).has_table("LienThongBatchItem"):
+        campaign = get_exam_campaign_or_404(db, exam.campaign_id)
+        batch = LienThongBatch(
+            company_id=campaign.company_id,
+            campaign_id=campaign.campaign_id,
+            status="Completed",
+            created_at=now,
+            started_at=now,
+            completed_at=now,
+        )
+        item = LienThongBatchItem(
+            exam_id=exam.exam_id,
+            status="Success",
+            xml_sha256=xml_sha256,
+            message_id=message_id,
+            transaction_code=transaction_code,
+            response_payload=response_payload,
+            last_error=None,
+            created_at=now,
+            signed_at=now,
+            sent_at=now,
+        )
+        batch.items.append(item)
+        db.add(batch)
+        db.flush()
+        batch_item_id = item.batch_item_id
+
+    exam.lien_thong_status = "Linked"
+    exam.lien_thong_at = now
+    exam.lien_thong_batch_item_id = batch_item_id
+    exam.lien_thong_transaction_code = transaction_code
+    exam.lien_thong_message_id = message_id
+    exam.lien_thong_last_error = None
+    exam.lien_thong_xml_sha256 = xml_sha256
+    db.commit()
+
+
 @app.post("/api/v1/lien-thong/push-envelope", tags=["Liên thông HSSK"])
-def lien_thong_push_envelope(payload: LienThongEnvelope):
+def lien_thong_push_envelope(payload: LienThongEnvelope, exam_id: int | None = Query(default=None, gt=0), db: Session = Depends(get_db)):
     """Send the exact envelope returned by the prepare step, without rebuilding its header/content."""
     envelope = payload.model_dump()
     header = envelope["header"]
@@ -2248,7 +3196,13 @@ def lien_thong_push_envelope(payload: LienThongEnvelope):
         raise HTTPException(status_code=422, detail="Sender ID/Receiver ID trong gói JSON không khớp cấu hình máy chủ.")
     if header["txn_type"] != "sync_checkup" or header["msg_type"] != "101":
         raise HTTPException(status_code=422, detail="Loại giao dịch trong header không hợp lệ.")
-    return lien_thong_push(envelope, settings)
+    result = lien_thong_push(envelope, settings)
+    if exam_id and linkage_push_is_accepted(result):
+        record_single_linkage_success(get_exam_or_404(db, exam_id), envelope, result, db)
+        result["local_recording"] = {"exam_id": exam_id, "status": "Linked"}
+    elif exam_id:
+        result["local_recording"] = {"exam_id": exam_id, "status": "NotSent", "reason": "Cổng HSSK chưa xác nhận thành công."}
+    return result
 
 
 def require_batch_key(x_ksk_batch_key: str | None = Header(default=None)):
@@ -2490,8 +3444,10 @@ async def import_exam_results_excel(
     exams_by_patient = {}
     for item in campaign_exams:
         exams_by_patient.setdefault(item.patient_id, item)
+    current_row_number: int | None = None
     try:
         for row_number, row in enumerate(sheet.iter_rows(min_row=5, values_only=True), 5):
+            current_row_number = row_number
             patient_id_value = val(row, 1)
             if empty(patient_id_value):
                 if any(not empty(val(row, c)) for c in range(7, data_last_column + 1)):
@@ -2652,9 +3608,21 @@ async def import_exam_results_excel(
     except HTTPException:
         db.rollback()
         raise
-    except Exception:
+    except IntegrityError as exc:
         db.rollback()
-        raise
+        detail = str(getattr(exc, "orig", exc)).replace("\r", " ").replace("\n", " ")
+        row_label = f"Dòng {current_row_number}" if current_row_number else "Dữ liệu nhập"
+        raise HTTPException(
+            status_code=422,
+            detail=f"{row_label}: không thể lưu vào cơ sở dữ liệu. {detail}",
+        ) from exc
+    except Exception as exc:
+        db.rollback()
+        row_label = f"Dòng {current_row_number}" if current_row_number else "Dữ liệu nhập"
+        raise HTTPException(
+            status_code=500,
+            detail=f"{row_label}: lỗi xử lý {type(exc).__name__}: {exc}",
+        ) from exc
     return {"created": created, "updated": updated, "skipped": skipped,
             "message": f"ÄÃ£ nháº­p {updated} láº§n khÃ¡m; táº¡o má»›i {created}, bá» qua {skipped} dÃ²ng trá»‘ng."}
 

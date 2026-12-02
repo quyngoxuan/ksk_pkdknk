@@ -68,6 +68,11 @@ def _format_date(value: date | None) -> str:
     return value.strftime("%d/%m/%Y") if value else ""
 
 
+def _format_long_date(value: date | None) -> str:
+    """Format the printed conclusion date in the Vietnamese form style."""
+    return f"Ngày {value.day:02d} tháng {value.month:02d} năm {value.year:04d}" if value else ""
+
+
 def _age(value: date | None) -> str:
     if not value:
         return ""
@@ -79,11 +84,18 @@ def _age(value: date | None) -> str:
 def _replace_next_placeholder(paragraphs: list[ET.Element], starts_with: str, content: str) -> None:
     """Write in the dotted field immediately following a label, not the label."""
     for index, paragraph in enumerate(paragraphs):
-        if not _text(paragraph).strip().startswith(starts_with):
+        label_text = _text(paragraph).strip()
+        # In the photo template, the first label follows the 4x6 photo
+        # placeholder text in the same paragraph, rather than starting it.
+        if not label_text.startswith(starts_with) and starts_with not in label_text:
             continue
         # In the supplied template label and dotted input cell are separate
         # Word paragraphs/table cells. Do not travel past the next field label.
-        for candidate in paragraphs[index + 1:index + 8]:
+        # The Word template with 4x6 photos places several empty paragraphs
+        # (the photo drawing anchors) between "1. Họ và tên" and its dotted
+        # input line.  Search far enough to reach that line, while still
+        # stopping as soon as the next numbered field begins.
+        for candidate in paragraphs[index + 1:index + 21]:
             candidate_text = _text(candidate)
             if re.search(r"\.{3,}", candidate_text):
                 _set_text(candidate, re.sub(r"\.{3,}", content, candidate_text, count=1))
@@ -110,6 +122,14 @@ def _replace_same_line(paragraphs: list[ET.Element], starts_with: str, content: 
         if _text(paragraph).strip().startswith(starts_with):
             _set_text(paragraph, f"{starts_with} {content}")
             return
+
+
+def _replace_text_token(paragraphs: list[ET.Element], token: str, content: str) -> None:
+    """Replace a literal placeholder even when Word split it across runs."""
+    for paragraph in paragraphs:
+        paragraph_text = _text(paragraph)
+        if token in paragraph_text:
+            _set_text(paragraph, paragraph_text.replace(token, content))
 
 
 def _mark_gender(paragraphs: list[ET.Element], gender: int | None) -> None:
@@ -438,25 +458,403 @@ def _append_labeled_paragraph(body: ET.Element, index: int, label: str, content:
     body.insert(index, paragraph)
 
 
+def _append_report_paragraph(
+    body: ET.Element,
+    index: int,
+    text: str,
+    *,
+    bold: bool = False,
+    italic: bool = False,
+    centered: bool = False,
+    font_size_pt: int = 12,
+    spacing_before_twips: int = 0,
+    spacing_after_twips: int = 0,
+) -> None:
+    """Append one compact report paragraph to the PKNK A4 conclusion page."""
+    paragraph = ET.Element(f"{{{WORD_NS}}}p")
+    properties = ET.SubElement(paragraph, f"{{{WORD_NS}}}pPr")
+    spacing = ET.SubElement(properties, f"{{{WORD_NS}}}spacing")
+    spacing.set(f"{{{WORD_NS}}}before", str(spacing_before_twips))
+    spacing.set(f"{{{WORD_NS}}}after", str(spacing_after_twips))
+    # Word uses 240 line units for 1.0, so 1.15 is 276 units.
+    spacing.set(f"{{{WORD_NS}}}line", "276")
+    spacing.set(f"{{{WORD_NS}}}lineRule", "auto")
+    if centered:
+        ET.SubElement(properties, f"{{{WORD_NS}}}jc", {f"{{{WORD_NS}}}val": "center"})
+
+    run = ET.SubElement(paragraph, f"{{{WORD_NS}}}r")
+    run_properties = ET.SubElement(run, f"{{{WORD_NS}}}rPr")
+    if bold:
+        ET.SubElement(run_properties, f"{{{WORD_NS}}}b")
+    if italic:
+        ET.SubElement(run_properties, f"{{{WORD_NS}}}i")
+    ET.SubElement(run_properties, f"{{{WORD_NS}}}sz", {f"{{{WORD_NS}}}val": str(font_size_pt * 2)})
+    ET.SubElement(run_properties, f"{{{WORD_NS}}}szCs", {f"{{{WORD_NS}}}val": str(font_size_pt * 2)})
+    text_node = ET.SubElement(run, f"{{{WORD_NS}}}t")
+    text_node.text = text
+    if text.startswith(" ") or text.endswith(" "):
+        text_node.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+    body.insert(index, paragraph)
+
+
+def _report_value(value: object | None) -> str:
+    """Flatten stored multi-line results for the compact printed report."""
+    return "; ".join(
+        item.strip(" ;")
+        for item in _as_text(value).replace("\r", "").split("\n")
+        if item.strip(" ;")
+    )
+
+
+def _format_blood_pressure(value: object | None) -> str:
+    source = _as_text(value)
+    numbers = re.findall(r"\d+(?:[.,]\d+)?", source)
+    if len(numbers) >= 2:
+        return f"- HA: {numbers[0]}     - HA tối thiểu: {numbers[1]}"
+    return f"- Huyết áp: {source}" if source else ""
+
+
+EXAM_REPORT_RESULT_COLUMNS = (
+    ("height_cm", "Chiều cao (cm)"),
+    ("weight_kg", "Cân nặng (kg)"),
+    ("bmi", "BMI"),
+    ("pulse_per_minute", "Mạch (Lần/Phút)"),
+    ("blood_pressure_systolic", "HA tối đa"),
+    ("blood_pressure_diastolic", "HA tối thiểu"),
+    ("internal_medicine", "Nội khoa"),
+    ("surgery", "Ngoại khoa"),
+    ("eye", "Mắt"),
+    ("ent", "Tai mũi họng"),
+    ("dental", "Răng hàm mặt"),
+    ("dermatology", "Da liễu"),
+    ("obstetrics", "Sản phụ khoa"),
+    ("hematology", "Huyết học"),
+    ("blood_biochemistry", "Sinh hóa máu"),
+    ("urinalysis", "Tổng phân tích nước tiểu"),
+    ("chest_xray", "Chụp X quang phổi"),
+    ("saob", "Siêu âm ổ bụng"),
+    ("satg", "Siêu âm tuyến giáp"),
+    ("satv", "Siêu âm tuyến vú"),
+    ("ecg", "Điện tâm đồ"),
+    ("paps", "PAP'S"),
+    ("other_tests", "Kết quả xét nghiệm khác"),
+    ("health_classification", "Sức khỏe loại"),
+    ("health_status", "Kết luận khám chung"),
+    ("health_consultation", "Tư vấn"),
+)
+
+
+def exam_report_values(
+    exam,
+    *,
+    include_normal_internal: bool = True,
+    include_hearing_measurements: bool = True,
+) -> dict[str, str]:
+    """Return the stored values shown in the PKNK Word result/conclusion report."""
+    clinical = {
+        _as_text(item.examination_code): _report_value(item.result_detail)
+        for item in (getattr(exam, "clinical_results", None) or [])
+        if _as_text(item.examination_code)
+    }
+    tests = {
+        _as_text(item.test_code): _report_value(item.result_value)
+        for item in (getattr(exam, "paraclinical_results", None) or [])
+        if _as_text(item.test_code)
+    }
+
+    def clinical_value(*codes: str, exclude_normal: bool = False) -> str:
+        values = [clinical.get(code, "") for code in codes if clinical.get(code, "")]
+        if exclude_normal:
+            filtered_values = []
+            for item in values:
+                if re.fullmatch(r"\s*bình thường\s*[.!]?\s*", item, flags=re.IGNORECASE):
+                    continue
+                # Some historical rows combine a normal finding and an
+                # abnormal one in one field.  The result-list export keeps
+                # only the meaningful abnormal part.
+                item = re.sub(
+                    r"^\s*bình thường\s*(?:[;,.!]|[-–—])?\s*",
+                    "",
+                    item,
+                    flags=re.IGNORECASE,
+                ).strip()
+                if item:
+                    filtered_values.append(item)
+            values = filtered_values
+        return "; ".join(dict.fromkeys(values))
+
+    def test_value(*codes: str) -> str:
+        values = [tests.get(code, "") for code in codes if tests.get(code, "")]
+        return "; ".join(dict.fromkeys(values))
+
+    source_blood_pressure = _as_text(getattr(exam, "blood_pressure", None))
+    blood_pressure_numbers = re.findall(r"\d+(?:[.,]\d+)?", source_blood_pressure)
+    classification = _as_text(getattr(exam, "health_classification", None))
+    classification = {"1": "I", "2": "II", "3": "III", "4": "IV", "5": "V"}.get(classification, classification)
+    ent_value = clinical_value("ENT")
+    if not include_hearing_measurements:
+        ent_value = _without_hearing_measurements(ent_value)
+    return {
+        "height_cm": _as_text(getattr(exam, "height_cm", None)),
+        "weight_kg": _as_text(getattr(exam, "weight_kg", None)),
+        "bmi": _as_text(getattr(exam, "bmi", None)),
+        "pulse_per_minute": _as_text(getattr(exam, "pulse_per_minute", None)),
+        "blood_pressure_systolic": blood_pressure_numbers[0] if blood_pressure_numbers else source_blood_pressure,
+        "blood_pressure_diastolic": blood_pressure_numbers[1] if len(blood_pressure_numbers) >= 2 else "",
+        "internal_medicine": clinical_value(
+            "INTERNAL_CIRCULATION", "INTERNAL_RESPIRATORY", "INTERNAL_DIGESTIVE",
+            "INTERNAL_UROGENITAL", "INTERNAL_ENDOCRINE", "INTERNAL_MUSCULOSKELETAL",
+            "INTERNAL_NEUROLOGY", "INTERNAL_PSYCHIATRY",
+            exclude_normal=not include_normal_internal,
+        ),
+        "surgery": clinical_value("SURGERY"),
+        "eye": clinical_value("EYE"),
+        "ent": ent_value,
+        "dental": clinical_value("DENTAL"),
+        "dermatology": clinical_value("DERMATOLOGY"),
+        "obstetrics": clinical_value("OBSTETRICS"),
+        "hematology": test_value("HEMATOLOGY"),
+        "blood_biochemistry": test_value("BLOOD_BIOCHEMISTRY"),
+        "urinalysis": test_value("URINALYSIS", "URINE_OTHER"),
+        "chest_xray": test_value("CHEST_XRAY"),
+        "saob": test_value("SAOB"),
+        "satg": test_value("SATG"),
+        "satv": test_value("SATV"),
+        "ecg": test_value("ECG", "ELECTROCARDIOGRAM", "ELECTROCARDIOGRAPHY"),
+        "paps": test_value("PAPS"),
+        "other_tests": test_value("OTHER_PARACLINICAL", "PERIODIC_PARACLINICAL"),
+        "health_classification": classification,
+        "health_status": _report_value(getattr(exam, "health_status", None)),
+        "health_consultation": _report_value(getattr(exam, "health_consultation", None)),
+    }
+
+
 def _append_conclusion(document: ET.Element, exam) -> None:
-    """Add the saved conclusion fields after item 13 at the end of the form."""
+    """Append the PKNK result and conclusion report from the saved exam data."""
     body = document.find(f"{{{WORD_NS}}}body")
     if body is None:
         return
     section_properties = body.find(f"{{{WORD_NS}}}sectPr")
     index = list(body).index(section_properties) if section_properties is not None else len(body)
-    classification = _as_text(exam.health_classification)
-    classification_names = {
-        "1": "Loại I – Rất khỏe",
-        "2": "Loại II – Khỏe",
-        "3": "Loại III – Trung bình",
-        "4": "Loại IV – Yếu",
-        "5": "Loại V – Rất yếu",
-    }
-    classification = classification_names.get(classification, classification)
-    _append_labeled_paragraph(body, index, "Kết luận: ", _as_text(exam.health_status), font_size_pt=13)
-    _append_labeled_paragraph(body, index + 1, "Phân loại sức khỏe: ", classification)
-    _append_labeled_paragraph(body, index + 2, "Ngày kết luận: ", _format_date(exam.conclusion_date))
+    report = exam_report_values(exam)
+
+    def add(text: str, **kwargs) -> None:
+        nonlocal index
+        if text:
+            _append_report_paragraph(body, index, text, **kwargs)
+            index += 1
+
+    add(
+        "KẾT QUẢ KHÁM",
+        bold=True,
+        centered=True,
+        font_size_pt=14,
+        spacing_before_twips=0,
+        spacing_after_twips=80,
+    )
+    measurements = [
+        ("Chiều cao (cm)", report["height_cm"]),
+        ("Cân nặng (kg)", report["weight_kg"]),
+        ("BMI", report["bmi"]),
+        ("Mạch (Lần/Phút)", report["pulse_per_minute"]),
+    ]
+    measurement_line = "     ".join(f"- {label}: {value}" for label, value in measurements if value)
+    add(measurement_line)
+    blood_pressure_line = ""
+    if report["blood_pressure_systolic"]:
+        blood_pressure_line = f"- HA: {report['blood_pressure_systolic']}"
+        if report["blood_pressure_diastolic"]:
+            blood_pressure_line += f"     - HA tối thiểu: {report['blood_pressure_diastolic']}"
+    add(blood_pressure_line)
+
+    clinical_lines = [
+        ("Nội khoa", report["internal_medicine"]),
+        ("Ngoại khoa", report["surgery"]),
+        ("Mắt", report["eye"]),
+        ("Tai mũi họng", report["ent"]),
+        ("Răng hàm mặt", report["dental"]),
+        ("Da liễu", report["dermatology"]),
+        ("Sản phụ khoa", report["obstetrics"]),
+    ]
+    for label, result in clinical_lines:
+        if result:
+            add(f"- {label}: {result}")
+
+    lab_lines = [
+        ("Chụp X quang phổi", report["chest_xray"]),
+        ("Siêu âm ổ bụng", report["saob"]),
+        ("Siêu âm tuyến giáp", report["satg"]),
+        ("Siêu âm tuyến vú", report["satv"]),
+        ("Điện tâm đồ", report["ecg"]),
+        ("PAP'S", report["paps"]),
+        ("Kết quả xét nghiệm khác", report["other_tests"]),
+    ]
+    if any(result for _, result in lab_lines):
+        add("- Kết luận Cận lâm sàng", bold=True)
+        for label, result in lab_lines:
+            if result:
+                add(f"+ {label}: {result}")
+
+    add(
+        "KẾT LUẬN - TƯ VẤN",
+        bold=True,
+        centered=True,
+        font_size_pt=14,
+        spacing_before_twips=220,
+        spacing_after_twips=80,
+    )
+    if report["health_classification"]:
+        add(f"- Sức khỏe loại: {report['health_classification']}", bold=True)
+    add("Kết luận khám chung:", bold=True)
+    if report["health_status"]:
+        add(f"- {report['health_status']}")
+    if report["health_consultation"]:
+        add("Tư vấn:", bold=True)
+        add(f"- {report['health_consultation']}")
+
+
+_SUMMARY_CLINICAL_LABELS = (
+    ("INTERNAL_CIRCULATION", "Nội khoa - Tuần hoàn"), ("INTERNAL_RESPIRATORY", "Nội khoa - Hô hấp"),
+    ("INTERNAL_DIGESTIVE", "Nội khoa - Tiêu hóa"), ("INTERNAL_UROGENITAL", "Nội khoa - Thận, tiết niệu, sinh dục"),
+    ("INTERNAL_ENDOCRINE", "Nội khoa - Nội tiết"), ("INTERNAL_MUSCULOSKELETAL", "Nội khoa - Cơ, xương, khớp"),
+    ("INTERNAL_NEUROLOGY", "Nội khoa - Thần kinh"), ("INTERNAL_PSYCHIATRY", "Nội khoa - Tâm thần"),
+    ("SURGERY", "Ngoại khoa"), ("DERMATOLOGY", "Da liễu"), ("OBSTETRICS", "Sản phụ khoa"),
+    ("EYE", "Mắt"), ("ENT", "Tai mũi họng"), ("DENTAL", "Răng hàm mặt"),
+)
+
+_SUMMARY_PARACLINICAL_LABELS = (
+    ("HEMATOLOGY", "Huyết học - Tổng phân tích tế bào máu ngoại vi"), ("BLOOD_BIOCHEMISTRY", "Sinh hóa máu"),
+    ("GLUCOSE", "Đường máu"), ("UREA", "Ure"), ("CREATININE", "Creatinin"), ("AST", "ASAT (GOT)"),
+    ("ALT", "ALAT (GPT)"), ("URINALYSIS", "Tổng phân tích nước tiểu"), ("URINE_OTHER", "Xét nghiệm nước tiểu khác"),
+    ("CHEST_XRAY", "XQ tim phổi thẳng"), ("OTHER_PARACLINICAL", "Kết quả cận lâm sàng khác"),
+    ("PERIODIC_PARACLINICAL", "Khám sức khỏe định kỳ theo chỉ định"), ("SAOB", "Siêu âm ổ bụng"),
+    ("SATV", "Siêu âm tuyến vú"), ("SATG", "Siêu âm tuyến giáp"), ("ECG", "Điện tâm đồ"),
+    ("ELECTROCARDIOGRAM", "Điện tâm đồ"), ("ELECTROCARDIOGRAPHY", "Điện tâm đồ"), ("PAPS", "PAP'S"),
+)
+
+
+def _replace_summary_section(body: ET.Element, heading: str, next_heading: str | None, lines: list[str]) -> None:
+    """Replace the placeholder below a pre-printed I–IV heading."""
+    children = list(body)
+    start = next((index for index, node in enumerate(children)
+                  if node.tag == f"{{{WORD_NS}}}p" and _text(node).strip().startswith(heading)), None)
+    if start is None:
+        return
+    end = len(children) if next_heading is None else next(
+        (index for index, node in enumerate(children[start + 1:], start + 1)
+         if node.tag == f"{{{WORD_NS}}}p" and _text(node).strip().startswith(next_heading)),
+        len(children),
+    )
+    for node in children[start + 1:end]:
+        if node.tag == f"{{{WORD_NS}}}p":
+            body.remove(node)
+    header = next(node for node in body if node.tag == f"{{{WORD_NS}}}p" and _text(node).strip().startswith(heading))
+    insert_at = list(body).index(header) + 1
+    for line in lines:
+        _append_report_paragraph(body, insert_at, line, font_size_pt=11)
+        insert_at += 1
+
+
+def _without_vision_measurements(value: object | None) -> str:
+    """Do not print separate no-glasses / with-glasses visual-acuity lines."""
+    retained = [
+        line for line in _as_text(value).replace("\r", "").split("\n")
+        if not re.match(r"\s*Thị lực\s+(không kính|có kính)\s*:", line, flags=re.IGNORECASE)
+    ]
+    return _report_value("\n".join(retained))
+
+
+def _without_hearing_measurements(value: object | None) -> str:
+    """Remove individual right/left hearing measurements from result exports."""
+    retained = [
+        line.strip()
+        for line in re.split(r"[\r\n;]+", _as_text(value))
+        if not re.match(r"\s*Thính lực tai (phải|trái)\s*:", line, flags=re.IGNORECASE)
+    ]
+    return "; ".join(line for line in retained if line)
+
+
+def _internal_medicine_summary(entries: list[tuple[str, str]]) -> str:
+    """Merge internal-medicine specialties into one concise summary line."""
+    available = [(label.removeprefix("Nội khoa - "), value) for label, value in entries if value]
+    if not available:
+        return ""
+    abnormal = [(label, value) for label, value in available if value.casefold() != "bình thường"]
+    if not abnormal:
+        return "- Nội khoa: Bình thường"
+    details = "; ".join(f"{label}: {value}" for label, value in abnormal)
+    has_normal = any(value.casefold() == "bình thường" for _, value in available)
+    return f"- Nội khoa: {'Bình thường; ' if has_normal else ''}{details}"
+
+
+def _populate_pknk_summary(document: ET.Element, exam) -> None:
+    """Fill the I–IV result summary included in the PKNK A4 template."""
+    body = document.find(f"{{{WORD_NS}}}body")
+    if body is None:
+        return
+    physical_values = [
+        ("Chiều cao", _as_text(getattr(exam, "height_cm", None)), " cm"),
+        ("Cân nặng", _as_text(getattr(exam, "weight_kg", None)), " kg"),
+        ("BMI", _as_text(getattr(exam, "bmi", None)), ""),
+        ("Mạch", _as_text(getattr(exam, "pulse_per_minute", None)), " lần/phút"),
+        ("Huyết áp", _as_text(getattr(exam, "blood_pressure", None)), " mmHg"),
+        ("Phân loại thể lực", _as_text(getattr(exam, "physical_classification", None)), ""),
+    ]
+    physical_line = " - ".join(f"{label}: {value}{suffix}" for label, value, suffix in physical_values if value)
+    _replace_summary_section(body, "I. Khám thể lực", "II. Khám lâm sàng", [physical_line] if physical_line else [])
+
+    clinical_by_code = {_as_text(item.examination_code): item for item in (getattr(exam, "clinical_results", None) or [])}
+    clinical_values: list[tuple[str, str]] = []
+    for code, label in _SUMMARY_CLINICAL_LABELS:
+        item = clinical_by_code.get(code)
+        if not item:
+            continue
+        value = _without_vision_measurements(item.result_detail) if code == "EYE" else _report_value(item.result_detail)
+        if value:
+            clinical_values.append((label, value))
+    clinical_lines = []
+    internal_summary = _internal_medicine_summary(clinical_values[:8])
+    if internal_summary:
+        clinical_lines.append(internal_summary)
+    clinical_lines += [f"- {label}: {value}" for label, value in clinical_values[8:]]
+    _replace_summary_section(body, "II. Khám lâm sàng", "III. Khám cận lâm sàng", clinical_lines)
+
+    tests_by_code = {_as_text(item.test_code): item for item in (getattr(exam, "paraclinical_results", None) or [])}
+    paraclinical_lines, displayed_codes = [], set()
+
+    def add_test(code: str, label: str) -> None:
+        item = tests_by_code.get(code)
+        value = _report_value(item.result_value) if item else ""
+        if value:
+            paraclinical_lines.append(f"- {label}: {value}")
+            displayed_codes.add(code)
+
+    add_test("HEMATOLOGY", "Huyết học - Tổng phân tích tế bào máu ngoại vi")
+    chemistry_codes = ("BLOOD_BIOCHEMISTRY", "GLUCOSE", "UREA", "CREATININE", "AST", "ALT")
+    # Phiếu tổng hợp chỉ dùng nhận xét chung "Sinh hóa máu"; các chỉ số lẻ
+    # vẫn được lưu tại tab nhập liệu nhưng không lặp lại trong phần in.
+    add_test("BLOOD_BIOCHEMISTRY", "Sinh hóa máu")
+    displayed_codes.update(chemistry_codes)
+
+    for code, label in _SUMMARY_PARACLINICAL_LABELS:
+        if code in chemistry_codes or code == "HEMATOLOGY":
+            continue
+        add_test(code, label)
+    for item in getattr(exam, "paraclinical_results", None) or []:
+        code, value = _as_text(item.test_code), _report_value(item.result_value)
+        if value and code not in displayed_codes:
+            paraclinical_lines.append(f"- {_as_text(item.test_name) or code}: {value}")
+    _replace_summary_section(body, "III. Khám cận lâm sàng", "IV. Kết luận", paraclinical_lines)
+
+    report = exam_report_values(exam)
+    conclusion_lines = []
+    if report["health_classification"]:
+        conclusion_lines.append(f"- Phân loại sức khỏe: Loại {report['health_classification']}")
+    if report["health_status"]:
+        conclusion_lines.append(f"- Tình trạng sức khỏe; các bệnh, tật: {report['health_status']}")
+    if report["health_consultation"]:
+        conclusion_lines.append(f"- Tư vấn: {report['health_consultation']}")
+    _replace_summary_section(body, "IV. Kết luận", None, conclusion_lines)
 
 
 def create_administrative_docx(template_path: Path, output_path: Path, patient, exam, *, include_conclusion: bool = False) -> None:
@@ -475,6 +873,12 @@ def create_administrative_docx(template_path: Path, output_path: Path, patient, 
         reason = _as_text(exam.exam_reason)
         subject_type = _as_text(exam.subject_type)
         payment_source = _as_text(exam.payment_source)
+        # A4 result export must always show a visit date.  Older records may
+        # not have ConclusionDate even though ExamDate has been recorded.
+        printed_conclusion_date = (
+            getattr(exam, "conclusion_date", None)
+            or getattr(exam, "exam_date", None)
+        )
 
         _replace_same_line(paragraphs, "SHS:", _as_text(patient.shs))
         _replace_next_placeholder(paragraphs, "1. Họ và tên", full_name)
@@ -492,10 +896,39 @@ def create_administrative_docx(template_path: Path, output_path: Path, patient, 
         _replace_dotted_values(paragraphs, "10. Nơi ở hiện tại", [province, ward])
         _replace_dotted_values(paragraphs, "số nhà/thôn/xóm", [address])
         _replace_dotted_values(paragraphs, "11. Nghề nghiệp", [occupation])
+        # The conclusion A4 PKNK template places this field at item 5,
+        # whereas older Ministry templates use item 12.
+        _replace_dotted_values(paragraphs, "5. Nơi làm việc", [_as_text(patient.workplace)])
         _replace_dotted_values(paragraphs, "12. Nơi làm việc", [_as_text(patient.workplace)])
         _replace_dotted_values(paragraphs, "13. Lý do khám", [reason])
+        _replace_text_token(
+            paragraphs,
+            "[Ngày kết luận]",
+            _format_long_date(printed_conclusion_date),
+        )
+        # The PKNK A4 template prints its date in the page header. Header XML is
+        # a separate DOCX part, so replace the token there as well as in the body.
+        header_xml_updates: dict[str, bytes] = {}
+        for entry in source.infolist():
+            if not (
+                entry.filename.startswith("word/header")
+                and entry.filename.endswith(".xml")
+            ):
+                continue
+            original_header_xml = source.read(entry.filename)
+            header = ET.fromstring(original_header_xml)
+            header_paragraphs = header.findall(".//w:p", NS)
+            _replace_text_token(
+                header_paragraphs,
+                "[Ngày kết luận]",
+                _format_long_date(printed_conclusion_date),
+            )
+            header_xml_updates[entry.filename] = _restore_ignorable_namespace_declarations(
+                ET.tostring(header, encoding="utf-8", xml_declaration=True),
+                original_header_xml,
+            )
         if include_conclusion:
-            _append_conclusion(document, exam)
+            _populate_pknk_summary(document, exam)
         _set_paragraph_font_size(paragraphs, "số nhà/thôn/xóm", 20)  # 10 pt
         _widen_personal_history_table(document)
         _remove_dot_leader_below_history_table(document)
@@ -518,13 +951,21 @@ def create_administrative_docx(template_path: Path, output_path: Path, patient, 
                     destination.writestr(entry, relationships_xml)
                 elif entry.filename == "[Content_Types].xml":
                     destination.writestr(entry, content_types_xml)
+                elif entry.filename in header_xml_updates:
+                    destination.writestr(entry, header_xml_updates[entry.filename])
                 else:
                     destination.writestr(entry, source.read(entry.filename))
             destination.writestr("word/media/mahs-barcode.png", barcode_png)
 
 
-def create_campaign_administrative_docx(template_path: Path, output_path: Path, records: list[tuple[object, object]]) -> None:
-    """Create one DOCX containing one A4 administrative form per patient."""
+def create_campaign_administrative_docx(
+    template_path: Path,
+    output_path: Path,
+    records: list[tuple[object, object]],
+    *,
+    include_conclusion: bool = False,
+) -> None:
+    """Create one DOCX containing one A4 form per patient, optionally with results."""
     if not records:
         raise ValueError("Đợt khám chưa có hồ sơ bệnh nhân để xuất.")
 
@@ -542,7 +983,13 @@ def create_campaign_administrative_docx(template_path: Path, output_path: Path, 
 
         for index, (patient, exam) in enumerate(records, 1):
             generated_path = temp_path / "current.docx"
-            create_administrative_docx(template_path, generated_path, patient, exam)
+            create_administrative_docx(
+                template_path,
+                generated_path,
+                patient,
+                exam,
+                include_conclusion=include_conclusion,
+            )
             with ZipFile(generated_path, "r") as generated:
                 generated_parts = {entry.filename: generated.read(entry.filename) for entry in generated.infolist()}
             generated_path.unlink(missing_ok=True)

@@ -3,7 +3,16 @@ using System.Text;
 
 namespace KskLienthong;
 
-internal sealed record AppSettings(string ApiBaseUrl, string XmlOutputDirectory, string XmlFileNamePattern, string BatchApiKey)
+internal sealed record AppSettings(
+    string ApiBaseUrl,
+    string XmlOutputDirectory,
+    string XmlFileNamePattern,
+    string BatchApiKey,
+    string MinistryGatewayUrl,
+    string MinistryUsername,
+    string MinistryPassword,
+    string MinistrySenderId,
+    string MinistryReceiverId)
 {
     public string ApiOrigin => new Uri(ApiBaseUrl).GetLeftPart(UriPartial.Authority).ToLowerInvariant();
 
@@ -13,7 +22,12 @@ internal sealed record AppSettings(string ApiBaseUrl, string XmlOutputDirectory,
         "http://localhost:5500",
         Path.Combine(AppContext.BaseDirectory, "XML"),
         "KSK_{examId}.xml",
-        "");
+        "",
+        "https://api-sandbox.emrhub.vn",
+        "",
+        "",
+        "",
+        "TDLBYT");
 
     public static AppSettings Load()
     {
@@ -30,6 +44,8 @@ internal sealed record AppSettings(string ApiBaseUrl, string XmlOutputDirectory,
         var defaults = Default;
         var protectedKey = values.GetValueOrDefault("BATCH_API_KEY_PROTECTED", "");
         var batchApiKey = "";
+        var ministryUsername = "";
+        var ministryPassword = "";
         if (!string.IsNullOrWhiteSpace(protectedKey))
         {
             try
@@ -40,10 +56,24 @@ internal sealed record AppSettings(string ApiBaseUrl, string XmlOutputDirectory,
             catch (CryptographicException) { }
             catch (FormatException) { }
         }
+        var protectedGatewayUsername = values.GetValueOrDefault("MINISTRY_USERNAME_PROTECTED", "");
+        var protectedGatewayPassword = values.GetValueOrDefault("MINISTRY_PASSWORD_PROTECTED", "");
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(protectedGatewayUsername))
+                ministryUsername = Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(protectedGatewayUsername), null, DataProtectionScope.CurrentUser));
+            if (!string.IsNullOrWhiteSpace(protectedGatewayPassword))
+                ministryPassword = Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(protectedGatewayPassword), null, DataProtectionScope.CurrentUser));
+        }
+        catch (CryptographicException) { }
+        catch (FormatException) { }
         return new AppSettings(
             values.GetValueOrDefault("API_BASE_URL", defaults.ApiBaseUrl),
             values.GetValueOrDefault("XML_OUTPUT_DIRECTORY", defaults.XmlOutputDirectory),
-            values.GetValueOrDefault("XML_FILE_NAME_PATTERN", defaults.XmlFileNamePattern), batchApiKey);
+            values.GetValueOrDefault("XML_FILE_NAME_PATTERN", defaults.XmlFileNamePattern), batchApiKey,
+            values.GetValueOrDefault("MINISTRY_GATEWAY_URL", defaults.MinistryGatewayUrl), ministryUsername, ministryPassword,
+            values.GetValueOrDefault("MINISTRY_SENDER_ID", defaults.MinistrySenderId),
+            values.GetValueOrDefault("MINISTRY_RECEIVER_ID", defaults.MinistryReceiverId));
     }
 
     public void Save()
@@ -52,12 +82,21 @@ internal sealed record AppSettings(string ApiBaseUrl, string XmlOutputDirectory,
         Directory.CreateDirectory(directory);
         var protectedKey = Convert.ToBase64String(ProtectedData.Protect(
             Encoding.UTF8.GetBytes(BatchApiKey), null, DataProtectionScope.CurrentUser));
+        var protectedGatewayUsername = Convert.ToBase64String(ProtectedData.Protect(
+            Encoding.UTF8.GetBytes(MinistryUsername), null, DataProtectionScope.CurrentUser));
+        var protectedGatewayPassword = Convert.ToBase64String(ProtectedData.Protect(
+            Encoding.UTF8.GetBytes(MinistryPassword), null, DataProtectionScope.CurrentUser));
         File.WriteAllText(IniPath,
             "; Cấu hình KSK Liên thông Desktop. Không lưu PIN hoặc private key tại đây.\r\n" +
             $"API_BASE_URL={ApiBaseUrl}\r\n" +
             $"XML_OUTPUT_DIRECTORY={XmlOutputDirectory}\r\n" +
             $"XML_FILE_NAME_PATTERN={XmlFileNamePattern}\r\n" +
-            $"BATCH_API_KEY_PROTECTED={protectedKey}\r\n",
+            $"BATCH_API_KEY_PROTECTED={protectedKey}\r\n" +
+            $"MINISTRY_GATEWAY_URL={MinistryGatewayUrl}\r\n" +
+            $"MINISTRY_SENDER_ID={MinistrySenderId}\r\n" +
+            $"MINISTRY_RECEIVER_ID={MinistryReceiverId}\r\n" +
+            $"MINISTRY_USERNAME_PROTECTED={protectedGatewayUsername}\r\n" +
+            $"MINISTRY_PASSWORD_PROTECTED={protectedGatewayPassword}\r\n",
             new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
     }
 

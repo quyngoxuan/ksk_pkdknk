@@ -226,6 +226,57 @@
       .administrative-fields > .col-12 .form-text {
         margin-left: 0;
       }
+      .ward-autocomplete,
+      .province-autocomplete {
+        position: relative;
+        width: 100%;
+      }
+      .ward-suggestions,
+      .province-suggestions {
+        display: none;
+        position: absolute;
+        z-index: 1080;
+        inset: calc(100% + 0.15rem) 0 auto 0;
+        max-height: 15rem;
+        overflow-y: auto;
+        background: #fff;
+        border: 1px solid #b9cdd2;
+        border-radius: 0.375rem;
+        box-shadow: 0 0.45rem 1rem rgba(22, 67, 76, 0.18);
+      }
+      .ward-suggestions.show,
+      .province-suggestions.show {
+        display: block;
+      }
+      .ward-suggestion,
+      .province-suggestion {
+        display: block;
+        width: 100%;
+        padding: 0.55rem 0.7rem;
+        text-align: left;
+        color: #253942;
+        background: #fff;
+        border: 0;
+        border-bottom: 1px solid #e4ecee;
+      }
+      .ward-suggestion:last-child,
+      .province-suggestion:last-child {
+        border-bottom: 0;
+      }
+      .ward-suggestion:hover,
+      .ward-suggestion:focus,
+      .province-suggestion:hover,
+      .province-suggestion:focus {
+        color: #003f3b;
+        background: #e8f5f2;
+        outline: 0;
+      }
+      .ward-suggestion-code,
+      .province-suggestion-code {
+        margin-left: 0.4rem;
+        color: #63808a;
+        font-size: 0.85em;
+      }
       @media (min-width: 768px) {
         .administrative-fields > .col-md-8,
         .administrative-fields > .col-md-6,
@@ -493,8 +544,8 @@
                     />
                   </div>
                   <div class="col-md-4">
-                    <label class="form-label">CCCD/Hộ chiếu/Mã định danh</label
-                    ><input class="form-control" name="identity_number" />
+                    <label class="form-label">CCCD/Hộ chiếu/Mã định danh <span class="text-danger">*</span></label
+                    ><input class="form-control" name="identity_number" autocomplete="off" maxlength="12" minlength="12" required />
                   </div>
                   <div class="col-md-2">
                     <label class="form-label">Cấp ngày</label
@@ -509,16 +560,16 @@
                     ><input class="form-control" name="identity_place" />
                   </div>
                   <div class="col-md-3">
-                    <label class="form-label">Dân tộc</label
-                    ><input class="form-control" name="ethnicity" />
+                    <label class="form-label">Dân tộc <span class="text-danger">*</span></label
+                    ><input class="form-control" name="ethnicity" required />
                   </div>
                   <div class="col-md-3">
-                    <label class="form-label">Đối tượng</label
-                    ><input class="form-control" name="subject_type" />
+                    <label class="form-label">Đối tượng <span class="text-danger">*</span></label
+                    ><input class="form-control" name="subject_type" required />
                   </div>
                   <div class="col-md-3">
-                    <label class="form-label">Nguồn chi trả</label
-                    ><input class="form-control" name="payment_source" />
+                    <label class="form-label">Nguồn chi trả <span class="text-danger">*</span></label
+                    ><input class="form-control" name="payment_source" required />
                   </div>
                   <div class="col-md-3">
                     <label class="form-label">Nhóm máu (nếu có)</label
@@ -526,37 +577,37 @@
                   </div>
                   <div class="col-md-5">
                     <label class="form-label" for="province"
-                      >Nơi ở hiện tại — Tỉnh/Thành</label
-                    ><select
-                      class="form-select"
-                      name="province"
-                      id="province"
-                      disabled
-                    >
-                      <option value="">Đang tải danh mục tỉnh/thành…</option>
-                    </select>
+                      >Nơi ở hiện tại — Tỉnh/Thành <span class="text-danger">*</span></label
+                    ><div class="province-autocomplete">
+                      <input class="form-control" name="province" id="province" disabled required autocomplete="off" placeholder="Đang tải danh mục Tỉnh/Thành…" aria-autocomplete="list" aria-controls="province-suggestions" />
+                      <div id="province-suggestions" class="province-suggestions" role="listbox"></div>
+                    </div>
+                    <input type="hidden" name="province_code" id="province_code" />
                   </div>
                   <div class="col-md-3">
-                    <label class="form-label" for="ward">Phường/Xã</label
-                    ><select class="form-select" name="ward" id="ward" disabled>
-                      <option value="">Chọn tỉnh/thành trước</option>
-                    </select>
+                    <label class="form-label" for="ward">Phường/Xã <span class="text-danger">*</span></label
+                    ><div class="ward-autocomplete">
+                      <input class="form-control" name="ward" id="ward" disabled required autocomplete="off" placeholder="Chọn tỉnh/thành trước" aria-autocomplete="list" aria-controls="ward-suggestions" />
+                      <div id="ward-suggestions" class="ward-suggestions" role="listbox"></div>
+                    </div>
+                    <input type="hidden" name="ward_code" id="ward_code" />
                   </div>
                   <div class="col-md-4">
-                    <label class="form-label">Số nhà/Thôn/Xóm</label
-                    ><input class="form-control" name="address_detail" />
+                    <label class="form-label">Số nhà/Thôn/Xóm <span class="text-danger">*</span></label
+                    ><input class="form-control" name="address_detail" required />
                   </div>
                   <div class="col-md-6">
-                    <label class="form-label">Nghề nghiệp</label
-                    ><input class="form-control" name="occupation" />
+                    <label class="form-label">Nghề nghiệp <span class="text-danger">*</span></label
+                    ><input class="form-control" name="occupation" required />
                   </div>
                   <div class="col-md-6">
                     <label class="form-label">Nơi làm việc, học tập</label
                     ><input class="form-control" name="workplace" />
                   </div>
                   <div class="col-12">
-                    <label class="form-label">Lý do khám sức khỏe</label
-                    ><input class="form-control" name="reason" />
+                    <label class="form-label">Lý do khám sức khỏe <span class="text-danger">*</span></label
+                    ><input class="form-control" name="reason" list="reason-suggestions" required autocomplete="off" placeholder="Gõ hoặc chọn lý do khám" />
+                    <datalist id="reason-suggestions"></datalist>
                   </div>
                 </div>
               </div>
@@ -596,7 +647,20 @@
                     ><input class="form-control" name="family_history_detail" />
                   </div>
                 </div>
-                <div class="subheading">2. Tiền sử bản thân</div>
+                <div class="subheading d-flex flex-wrap align-items-center justify-content-between gap-2">
+                  <span>2. Tiền sử bản thân</span>
+                  <div class="dropdown">
+                    <button class="btn btn-sm btn-outline-success dropdown-toggle" type="button" id="history-select-all" data-bs-toggle="dropdown" aria-expanded="false">
+                      Chọn tất cả
+                    </button>
+                    <ul class="dropdown-menu dropdown-menu-end" aria-labelledby="history-select-all">
+                      <li><button class="dropdown-item" type="button" data-history-select="Có">Tất cả Có</button></li>
+                      <li><button class="dropdown-item" type="button" data-history-select="Không">Tất cả Không</button></li>
+                      <li><hr class="dropdown-divider"></li>
+                      <li><button class="dropdown-item text-danger" type="button" data-history-clear>Hủy chọn tất cả</button></li>
+                    </ul>
+                  </div>
+                </div>
                 <p class="small text-secondary">
                   Đánh dấu tình trạng cho từng bệnh, tật.
                 </p>
@@ -616,20 +680,38 @@
                 <div class="subheading">3. Câu hỏi khác</div>
                 <div class="row g-3">
                   <div class="col-md-6">
-                    <label class="form-label">Đang điều trị bệnh gì?</label
-                    ><textarea
+                    <label class="form-label d-block">Đang điều trị bệnh gì?</label>
+                    <div class="form-check form-check-inline">
+                      <input class="form-check-input" type="radio" name="current_treatment_choice" value="Không" id="current_treatment_no" />
+                      <label class="form-check-label" for="current_treatment_no">Không</label>
+                    </div>
+                    <div class="form-check form-check-inline">
+                      <input class="form-check-input" type="radio" name="current_treatment_choice" value="Có" id="current_treatment_yes" />
+                      <label class="form-check-label" for="current_treatment_yes">Có</label>
+                    </div>
+                    <textarea
                       class="form-control"
                       name="current_treatment"
-                      placeholder="Không/Có — tên bệnh, thuốc đang dùng và liều lượng"
+                      placeholder="Tên bệnh, thuốc đang dùng và liều lượng"
+                      disabled
                     ></textarea>
                   </div>
                   <div class="col-md-6">
-                    <label class="form-label"
-                      >Tiền sử thai sản (đối với phụ nữ)</label
-                    ><textarea
+                    <label class="form-label d-block"
+                      >Tiền sử thai sản (đối với phụ nữ)</label>
+                    <div class="form-check form-check-inline">
+                      <input class="form-check-input" type="radio" name="obstetric_history_choice" value="Không" id="obstetric_history_no" />
+                      <label class="form-check-label" for="obstetric_history_no">Không</label>
+                    </div>
+                    <div class="form-check form-check-inline">
+                      <input class="form-check-input" type="radio" name="obstetric_history_choice" value="Có" id="obstetric_history_yes" />
+                      <label class="form-check-label" for="obstetric_history_yes">Có</label>
+                    </div>
+                    <textarea
                       class="form-control"
                       name="obstetric_history"
-                      placeholder="Không/Có — thông tin chi tiết"
+                      placeholder="Thông tin thai sản chi tiết"
+                      disabled
                     ></textarea>
                   </div>
                 </div>
@@ -739,8 +821,8 @@
                               id="fill-normal-clinical"
                               class="btn btn-sm btn-outline-success clinical-fill-button"
                               type="button"
-                              title="Điền Bình thường vào các ô đang trống"
-                              aria-label="Điền Bình thường vào các ô kết quả đang trống"
+                              title="Điền Bình thường vào các ô đang trống, trừ Sản phụ khoa"
+                              aria-label="Điền Bình thường vào các ô kết quả đang trống, trừ Sản phụ khoa"
                             >
                               <i class="bi bi-magic"></i></button
                           ></span>
@@ -753,21 +835,18 @@
                 </div>
                 <div class="row g-3">
                   <div class="col-md-6">
-                    <label class="form-label"
-                      >Thị lực không kính (MP / MT)</label
-                    ><input
-                      class="form-control"
-                      name="vision_no_glasses"
-                      placeholder="Mắt phải / Mắt trái"
-                    />
+                    <label class="form-label">Thị lực không kính</label>
+                    <div class="row g-2">
+                      <div class="col-6"><div class="input-group"><span class="input-group-text">MP</span><input class="form-control" name="vision_no_glasses_right" placeholder="Mắt phải" /></div></div>
+                      <div class="col-6"><div class="input-group"><span class="input-group-text">MT</span><input class="form-control" name="vision_no_glasses_left" placeholder="Mắt trái" /></div></div>
+                    </div>
                   </div>
                   <div class="col-md-6">
-                    <label class="form-label">Thị lực có kính (MP / MT)</label
-                    ><input
-                      class="form-control"
-                      name="vision_glasses"
-                      placeholder="Mắt phải / Mắt trái"
-                    />
+                    <label class="form-label">Thị lực có kính</label>
+                    <div class="row g-2">
+                      <div class="col-6"><div class="input-group"><span class="input-group-text">MP</span><input class="form-control" name="vision_glasses_right" placeholder="Mắt phải" /></div></div>
+                      <div class="col-6"><div class="input-group"><span class="input-group-text">MT</span><input class="form-control" name="vision_glasses_left" placeholder="Mắt trái" /></div></div>
+                    </div>
                   </div>
                   <div class="col-12">
                     <label class="form-label">Các bệnh về mắt</label
@@ -776,12 +855,20 @@
                   <div class="col-md-6">
                     <label class="form-label"
                       >Thính lực tai phải (nói thường / nói thầm, m)</label
-                    ><input class="form-control" name="hearing_right" />
+                    ><input
+                      class="form-control"
+                      name="hearing_right"
+                      value="5 / 0.5"
+                    />
                   </div>
                   <div class="col-md-6">
                     <label class="form-label"
                       >Thính lực tai trái (nói thường / nói thầm, m)</label
-                    ><input class="form-control" name="hearing_left" />
+                    ><input
+                      class="form-control"
+                      name="hearing_left"
+                      value="5 / 0.5"
+                    />
                   </div>
                   <div class="col-12">
                     <label class="form-label">Các bệnh về Tai-Mũi-Họng</label
@@ -851,6 +938,10 @@
                     <textarea class="form-control" name="chest_xray"></textarea>
                   </div>
                   <div class="col-12">
+                    <h3 class="subheading">Điện tim</h3>
+                    <textarea class="form-control" name="ecg"></textarea>
+                  </div>
+                  <div class="col-12">
                     <h3 class="subheading">d) Kết quả cận lâm sàng khác</h3>
                     <textarea
                       class="form-control"
@@ -866,6 +957,7 @@
                       name="periodic_paraclinical"
                       placeholder="Nội dung cận lâm sàng thực hiện và kết quả"
                     ></textarea>
+                    <div id="periodic-services-table"></div>
                   </div>
                 </div>
               </div>
@@ -884,6 +976,10 @@
                       name="health_status"
                       required
                     ></textarea>
+                  </div>
+                  <div class="col-12">
+                    <label class="form-label">Tư vấn</label
+                    ><textarea class="form-control" name="health_consultation"></textarea>
                   </div>
                   <div class="col-md-7">
                     <label class="form-label"
@@ -905,13 +1001,27 @@
                       name="conclusion_date"
                     />
                   </div>
-                  <div class="col-md-6">
+                  <div class="col-md-3">
                     <label class="form-label">Người kết luận</label
-                    ><input class="form-control" name="conclusion_by" />
+                    ><input
+                      class="form-control"
+                      name="conclusion_by"
+                      list="doctor-suggestions"
+                      autocomplete="off"
+                      placeholder="Gõ để tìm hoặc chọn bác sĩ"
+                    />
+                    <datalist id="doctor-suggestions"></datalist>
                   </div>
-                  <div class="col-md-6">
+                  <div class="col-md-3">
                     <label class="form-label">Chức danh / ghi chú</label
-                    ><input class="form-control" name="conclusion_note" />
+                    ><input
+                      class="form-control"
+                      name="conclusion_note"
+                      list="title-suggestions"
+                      autocomplete="off"
+                      placeholder="Gõ để tìm hoặc chọn chức danh"
+                    />
+                    <datalist id="title-suggestions"></datalist>
                   </div>
                   <div class="col-md-6">
                     <label class="form-label">Mã bệnh ICD-10 (nếu có)</label>
@@ -930,13 +1040,6 @@
                     <div class="form-text">Nếu có nhiều mã, phân cách bằng dấu chấm phẩy (;).</div>
                   </div>
                 </div>
-                <div class="mt-4 no-print">
-                  <button type="submit" class="btn btn-success">
-                    Kiểm tra thông tin</button
-                  ><button type="reset" class="btn btn-outline-secondary ms-2">
-                    Nhập lại
-                  </button>
-                </div>
               </div>
             </div>
           </section>
@@ -945,15 +1048,11 @@
     </main>
     <script src="menu-loader.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="ethnicityCatalog.js"></script>
     <script>
-      // Thay đổi URL này (hoặc localStorage key ksk_api_base_url) nếu API chạy ở máy chủ khác.
-      // Never trigger an insecure download from an HTTPS form.  The production
-      // reverse proxy must expose /api/v1 on the same HTTPS origin as this page.
-      const savedApiBaseUrl = localStorage.getItem("ksk_api_base_url");
-      const API_BASE_URL =
-        location.protocol === "https:"
-          ? `${location.origin}/api/v1`
-          : savedApiBaseUrl || `${location.origin}/api/v1`;
+      // Always use the same host as this page. This keeps API calls on the
+      // public Cloudflare domain instead of the visitor's localhost.
+      const API_BASE_URL = `${location.origin}/api/v1`;
       const state = JSON.parse(
         localStorage.getItem("ksk_exam_session") || "{}",
       );
@@ -1020,11 +1119,81 @@
         ["AST", "ASAT (GOT)", "biochem_ast"],
         ["ALT", "ALAT (GPT)", "biochem_alt"],
       ];
+      const periodicServices = [
+        ["SAOB", "Siêu âm ổ bụng (SAOB)", "periodic_saob"],
+        ["SATV", "Siêu âm tuyến vú (SATV)", "periodic_satv"],
+        ["SATG", "Siêu âm tuyến giáp (SATG)", "periodic_satg"],
+        ["PAPS", "PAP'S", "periodic_paps"],
+      ];
       const form = document.querySelector("#health-form");
       const $ = (name) =>
         form.querySelector(`[name="${name}"]`) ||
         form.querySelector(`#${CSS.escape(name)}`);
       const value = (name) => $(name)?.value.trim() || null;
+      const defaultExamReasons = [
+        "KSK",
+        "Khám sức khỏe định kỳ",
+        "Khám sức khỏe đi làm",
+        "Khám sức khỏe đi học",
+        "Khám sức khỏe tuyển dụng",
+        "Khám sức khỏe lái xe",
+        "Khám sức khỏe theo Thông tư 25",
+      ];
+      async function loadExamReasonSuggestions() {
+        let reasons = defaultExamReasons;
+        try {
+          const response = await fetch("exam-reason-suggestions.txt", { cache: "no-store" });
+          if (response.ok) {
+            const configured = (await response.text())
+              .split(/\r?\n/)
+              .map((line) => line.trim())
+              .filter((line) => line && !line.startsWith("#"));
+            if (configured.length) reasons = configured;
+          }
+        } catch {
+          // Keep standard suggestions available if the optional text file is unavailable.
+        }
+        const uniqueReasons = [...new Set(reasons)];
+        $("reason-suggestions").innerHTML = uniqueReasons
+          .map((reason) => `<option value="${reason.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")}"></option>`)
+          .join("");
+      }
+      let conclusionDoctors = [];
+      let conclusionTitles = [];
+      const escapeOption = (text) =>
+        String(text || "")
+          .replaceAll("&", "&amp;")
+          .replaceAll('"', "&quot;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;");
+      async function loadConclusionCatalogSuggestions() {
+        try {
+          const [doctors, titles] = await Promise.all([
+            request("/doctors"),
+            request("/titles"),
+          ]);
+          conclusionDoctors = (doctors || []).filter((item) => item.is_active);
+          conclusionTitles = (titles || []).filter((item) => item.is_active);
+          $("doctor-suggestions").innerHTML = conclusionDoctors
+            .map((item) => `<option value="${escapeOption(item.name_doctor)}"></option>`)
+            .join("");
+          $("title-suggestions").innerHTML = conclusionTitles
+            .map((item) => `<option value="${escapeOption(item.name_title)}"></option>`)
+            .join("");
+        } catch (error) {
+          // The existing record can still be entered manually if the catalog is unavailable.
+          console.warn("Không tải được danh mục bác sĩ/chức danh", error);
+        }
+      }
+      function applySelectedDoctorTitle() {
+        const doctorName = value("conclusion_by");
+        const doctor = conclusionDoctors.find(
+          (item) => item.name_doctor.trim().toLocaleLowerCase("vi-VN") === doctorName?.toLocaleLowerCase("vi-VN"),
+        );
+        if (!doctor?.title_id) return;
+        const title = conclusionTitles.find((item) => item.title_id === doctor.title_id);
+        if (title) $("conclusion_note").value = title.name_title;
+      }
       const selectedLabel = (name) =>
         $(name)?.selectedOptions?.[0]?.dataset.name || null;
       const codedOptions = {
@@ -1044,15 +1213,7 @@
           ["13", "Người làm việc văn phòng / nghề cụ thể khác"],
           ["99", "Hưu trí, nội trợ, không có việc làm hoặc khác"],
         ],
-        ethnicity: [
-          ["01", "Kinh"],
-          ["02", "Tày"],
-          ["03", "Thái"],
-          ["04", "Mường"],
-          ["05", "Mông"],
-          ["06", "Dao"],
-          ["99", "Dân tộc khác / người nước ngoài"],
-        ],
+        ethnicity: window.ETHNICITY_CATALOG,
         subject_type: [
           ["1", "Người cao tuổi"],
           ["2", "Người khuyết tật"],
@@ -1122,6 +1283,42 @@
         const v = value(name);
         return v === null ? null : Number(v);
       };
+      function validateAdministrativeRequiredFields() {
+        const requiredFields = [
+          ["ethnicity", "Dân tộc"],
+          ["subject_type", "Đối tượng"],
+          ["payment_source", "Nguồn chi trả"],
+          ["province", "Nơi ở hiện tại — Tỉnh/Thành"],
+          ["ward", "Phường/Xã"],
+          ["address_detail", "Số nhà/Thôn/Xóm"],
+          ["occupation", "Nghề nghiệp"],
+          ["reason", "Lý do khám sức khỏe"],
+        ];
+        const identityField = $("identity_number");
+        const identityNumber = value("identity_number") || "";
+        if (identityNumber.length !== 12) {
+          const error = "CCCD/Hộ chiếu/Mã định danh bắt buộc gồm đúng 12 ký tự.";
+          identityField.setCustomValidity(error);
+          flash(error, "danger");
+          identityField.reportValidity();
+          identityField.focus();
+          return false;
+        }
+        identityField.setCustomValidity("");
+        for (const [name, label] of requiredFields) {
+          const field = $(name);
+          if (!value(name)) {
+            const error = `${label} là thông tin bắt buộc.`;
+            field.setCustomValidity(error);
+            flash(error, "danger");
+            field.reportValidity();
+            field.focus();
+            return false;
+          }
+          field.setCustomValidity("");
+        }
+        return true;
+      }
       const persist = () =>
         localStorage.setItem("ksk_exam_session", JSON.stringify(state));
       const flash = (message, type = "success") => {
@@ -1216,9 +1413,64 @@
         icdInput.addEventListener("blur", () => setTimeout(hideIcdSuggestions, 150));
       }
       let adminProvinceCache = null;
+      let administrativeWardCache = [];
+      let administrativeProvinceCache = [];
+      let companyCatalogCache = null;
+      let serviceCatalogCache = null;
+      const normalizeLookupText = (input) =>
+        String(input || "")
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .replace(/đ/g, "d")
+          .toLocaleLowerCase("vi")
+          .trim();
+      async function findCompanyName(mst) {
+        if (!mst) return null;
+        try {
+          if (!companyCatalogCache)
+            companyCatalogCache = await request("/companies?limit=500");
+          return companyCatalogCache.find((item) => String(item.mst || "").trim() === String(mst).trim())?.name || null;
+        } catch {
+          return null;
+        }
+      }
+      async function applyEmployerServiceDefaults(mst) {
+        if (!mst) return;
+        try {
+          if (!companyCatalogCache)
+            companyCatalogCache = await request("/companies?limit=500");
+          const company = companyCatalogCache.find(
+            (item) => String(item.mst || "").trim() === String(mst).trim(),
+          );
+          if (!company?.service_catalog_id) return;
+          if (!serviceCatalogCache) serviceCatalogCache = await request("/services");
+          const service = serviceCatalogCache.find(
+            (item) => Number(item.service_id) === Number(company.service_catalog_id),
+          );
+          if (
+            normalizeLookupText(service?.name_service) !==
+            "dich vu ksk cho don vi"
+          )
+            return;
+
+          const defaults = {
+            ethnicity: "01",
+            subject_type: "13",
+            payment_source: "4",
+            reason: "Khám sức khỏe định kỳ",
+          };
+          Object.entries(defaults).forEach(([name, defaultValue]) => {
+            if (!String(value(name) || "").trim()) setValue(name, defaultValue);
+          });
+        } catch {
+          // Không ngăn người dùng nhập liệu khi danh mục dịch vụ tạm thời chưa tải được.
+        }
+      }
       async function getAdministrativeProvinces() {
-        if (!adminProvinceCache)
+        if (!adminProvinceCache) {
           adminProvinceCache = await request("/administrative/provinces");
+          administrativeProvinceCache = adminProvinceCache;
+        }
         return adminProvinceCache;
       }
       function addAddressOption(select, code, label, name) {
@@ -1235,66 +1487,146 @@
           .replace(/^(Tỉnh|Thành phố)\s+/i, "")
           .toLocaleLowerCase("vi");
       }
+      function hideProvinceSuggestions() {
+        const suggestions = $("province-suggestions");
+        suggestions.innerHTML = "";
+        suggestions.classList.remove("show");
+      }
+      function syncProvinceCode() {
+        const provinceInput = $("province");
+        const provinceCodeInput = $("province_code");
+        const entered = provinceInput.value.trim();
+        const matched = administrativeProvinceCache.find(
+          (item) => item.province_code === entered || normalizeProvinceName(item.province_name) === normalizeProvinceName(entered),
+        );
+        provinceCodeInput.value = matched?.province_code || "";
+        if (matched && entered === matched.province_code) provinceInput.value = matched.province_name;
+        provinceInput.setCustomValidity(entered && !matched ? "Hãy chọn Tỉnh/Thành trong danh sách gợi ý." : "");
+        return matched || null;
+      }
+      async function chooseProvince(item) {
+        $("province").value = item.province_name;
+        $("province_code").value = item.province_code;
+        $("province").setCustomValidity("");
+        hideProvinceSuggestions();
+        await loadAdministrativeWards(item.province_code);
+      }
+      function showProvinceSuggestions() {
+        const input = $("province");
+        const suggestions = $("province-suggestions");
+        const keyword = normalizeProvinceName(input.value);
+        const matches = administrativeProvinceCache
+          .filter((item) => !keyword || normalizeProvinceName(item.province_name).includes(keyword) || item.province_code.includes(input.value.trim()))
+          .slice(0, 30);
+        suggestions.innerHTML = "";
+        matches.forEach((item) => {
+          const option = document.createElement("button");
+          option.type = "button";
+          option.className = "province-suggestion";
+          option.setAttribute("role", "option");
+          option.append(document.createTextNode(item.province_name));
+          const code = document.createElement("span");
+          code.className = "province-suggestion-code";
+          code.textContent = item.province_code;
+          option.append(code);
+          option.addEventListener("mousedown", async (event) => {
+            event.preventDefault();
+            await chooseProvince(item);
+          });
+          suggestions.append(option);
+        });
+        suggestions.classList.toggle("show", matches.length > 0 && !input.disabled);
+      }
       async function loadAdministrativeWards(
         provinceCode,
         selectedWardCode = null,
         legacyWardName = null,
       ) {
-        const wardSelect = $("ward");
-        wardSelect.innerHTML = "";
-        addAddressOption(
-          wardSelect,
-          "",
-          provinceCode ? "-- Chọn Phường/Xã --" : "Chọn tỉnh/thành trước",
-          "",
-        );
+        const wardInput = $("ward");
+        const wardCodeInput = $("ward_code");
+        administrativeWardCache = [];
+        hideWardSuggestions();
+        wardInput.value = legacyWardName || "";
+        wardCodeInput.value = "";
+        wardInput.setCustomValidity("");
         if (!provinceCode) {
-          if (legacyWardName)
-            addAddressOption(
-              wardSelect,
-              "",
-              legacyWardName,
-              legacyWardName,
-            ).selected = true;
-          wardSelect.disabled = true;
+          wardInput.placeholder = "Chọn tỉnh/thành trước";
+          wardInput.disabled = true;
           return;
         }
-        wardSelect.disabled = true;
+        wardInput.placeholder = "Đang tải danh mục Phường/Xã…";
+        wardInput.disabled = true;
         const wards = await request(
           `/administrative/provinces/${encodeURIComponent(provinceCode)}/wards`,
         );
-        wards.forEach((item) =>
-          addAddressOption(
-            wardSelect,
-            item.ward_code,
-            `${item.ward_name} (${item.ward_code})`,
-            item.ward_name,
-          ),
+        administrativeWardCache = wards;
+        const selectedWard = wards.find((item) => item.ward_code === selectedWardCode);
+        if (selectedWard) {
+          wardInput.value = selectedWard.ward_name;
+          wardCodeInput.value = selectedWard.ward_code;
+        } else if (legacyWardName) {
+          wardInput.value = legacyWardName;
+          syncWardCode();
+        }
+        wardInput.placeholder = "Gõ tên hoặc chọn Phường/Xã";
+        wardInput.disabled = false;
+      }
+      function hideWardSuggestions() {
+        const suggestions = $("ward-suggestions");
+        suggestions.innerHTML = "";
+        suggestions.classList.remove("show");
+      }
+      function chooseWard(item) {
+        $("ward").value = item.ward_name;
+        $("ward_code").value = item.ward_code;
+        $("ward").setCustomValidity("");
+        hideWardSuggestions();
+      }
+      function showWardSuggestions() {
+        const input = $("ward");
+        const suggestions = $("ward-suggestions");
+        const keyword = normalizeAdministrativeText(input.value);
+        const matches = administrativeWardCache
+          .filter((item) => !keyword || normalizeAdministrativeText(item.ward_name).includes(keyword) || item.ward_code.includes(input.value.trim()))
+          .slice(0, 30);
+        suggestions.innerHTML = "";
+        matches.forEach((item) => {
+          const option = document.createElement("button");
+          option.type = "button";
+          option.className = "ward-suggestion";
+          option.setAttribute("role", "option");
+          option.append(document.createTextNode(item.ward_name));
+          const code = document.createElement("span");
+          code.className = "ward-suggestion-code";
+          code.textContent = item.ward_code;
+          option.append(code);
+          option.addEventListener("mousedown", (event) => {
+            event.preventDefault();
+            chooseWard(item);
+          });
+          suggestions.append(option);
+        });
+        suggestions.classList.toggle("show", matches.length > 0 && !input.disabled);
+      }
+      function syncWardCode() {
+        const wardInput = $("ward");
+        const wardCodeInput = $("ward_code");
+        const entered = wardInput.value.trim();
+        const matched = administrativeWardCache.find(
+          (item) => item.ward_code === entered || normalizeAdministrativeText(item.ward_name) === normalizeAdministrativeText(entered),
         );
-        const found = wards.some((item) => item.ward_code === selectedWardCode);
-        if (found) wardSelect.value = selectedWardCode;
-        else if (legacyWardName)
-          addAddressOption(
-            wardSelect,
-            "",
-            legacyWardName,
-            legacyWardName,
-          ).selected = true;
-        wardSelect.disabled = false;
+        wardCodeInput.value = matched?.ward_code || "";
+        if (matched && entered === matched.ward_code) wardInput.value = matched.ward_name;
+        wardInput.setCustomValidity(entered && !matched ? "Hãy chọn Phường/Xã trong danh sách gợi ý." : "");
       }
       async function loadAdministrativeAddress(patient = {}) {
-        const provinceSelect = $("province");
-        provinceSelect.innerHTML = "";
-        addAddressOption(provinceSelect, "", "-- Chọn Tỉnh/Thành --", "");
+        const provinceInput = $("province");
+        const provinceCodeInput = $("province_code");
+        hideProvinceSuggestions();
+        provinceInput.value = "";
+        provinceCodeInput.value = "";
+        provinceInput.setCustomValidity("");
         const provinces = await getAdministrativeProvinces();
-        provinces.forEach((item) =>
-          addAddressOption(
-            provinceSelect,
-            item.province_code,
-            `${item.province_name} (${item.province_code})`,
-            item.province_name,
-          ),
-        );
         const matchingProvince =
           provinces.find(
             (item) => item.province_code === patient.province_code,
@@ -1304,16 +1636,12 @@
               normalizeProvinceName(item.province_name) ===
               normalizeProvinceName(patient.province),
           );
-        if (matchingProvince)
-          provinceSelect.value = matchingProvince.province_code;
-        else if (patient.province)
-          addAddressOption(
-            provinceSelect,
-            "",
-            patient.province,
-            patient.province,
-          ).selected = true;
-        provinceSelect.disabled = false;
+        if (matchingProvince) {
+          provinceInput.value = matchingProvince.province_name;
+          provinceCodeInput.value = matchingProvince.province_code;
+        } else if (patient.province) provinceInput.value = patient.province;
+        provinceInput.placeholder = "Gõ tên hoặc chọn Tỉnh/Thành";
+        provinceInput.disabled = false;
         await loadAdministrativeWards(
           matchingProvince?.province_code || null,
           patient.ward_code,
@@ -1541,7 +1869,27 @@
           );
           return;
         }
-        location.href = `list.html?${new URLSearchParams({ MST: mst, CampaignId: campaignId })}`;
+        const query = new URLSearchParams({ MST: mst, CampaignId: campaignId });
+        const patientId = urlPatientId() || state.patientId;
+        if (patientId) query.set("FocusPatientId", String(patientId));
+        location.href = `list.html?${query}`;
+      }
+      function showFormTab(target) {
+        const tabButton = document.querySelector(
+          `#form-tabs [data-bs-target="${target}"]`,
+        );
+        if (!tabButton) return;
+        bootstrap.Tab.getOrCreateInstance(tabButton).show();
+        tabButton.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        tabButton.focus({ preventScroll: true });
+      }
+      function focusCompleteButton() {
+        const button = $("complete-conclusion");
+        if (!button) return;
+        button.classList.remove("btn-success");
+        button.classList.add("btn-danger");
+        button.scrollIntoView({ behavior: "smooth", block: "center" });
+        button.focus({ preventScroll: true });
       }
       async function resolvePatientFromUrl() {
         const { shs, mst } = urlPatientIdentifiers();
@@ -1578,6 +1926,7 @@
           examDateField.reportValidity();
           return false;
         }
+        if (!validateAdministrativeRequiredFields()) return false;
         const identifiers = urlPatientIdentifiers();
         const isNewPatient = isNewPatientRequest();
         if (!isNewPatient && identifiers.shs && identifiers.mst)
@@ -1624,10 +1973,10 @@
           identity_issue_place: value("identity_place"),
           ethnicity: value("ethnicity"),
           blood_group: value("blood_group"),
-          province: selectedLabel("province"),
-          province_code: value("province"),
-          ward: selectedLabel("ward"),
-          ward_code: value("ward"),
+          province: value("province"),
+          province_code: value("province_code"),
+          ward: value("ward"),
+          ward_code: value("ward_code"),
           address_detail: value("address_detail"),
           occupation: value("occupation"),
           workplace: value("workplace"),
@@ -1735,6 +2084,7 @@
         document.querySelector("#new-patient-scope").hidden = false;
         await loadNewPatientCompanies(mst, campaignId);
         await loadAdministrativeAddress();
+        await applyEmployerServiceDefaults(selectedNewPatientMst() || mst);
         flash(
           "Chọn hoặc thay đổi Công ty và Đợt khám trước khi nhập thông tin bệnh nhân.",
           "info",
@@ -1829,8 +2179,8 @@
             normalizeAdministrativeText(provinceText),
         );
         if (!province) return false;
-        const provinceSelect = $("province");
-        provinceSelect.value = province.province_code;
+        $("province").value = province.province_name;
+        $("province_code").value = province.province_code;
         await loadAdministrativeWards(province.province_code);
         const wards = await request(
           `/administrative/provinces/${encodeURIComponent(province.province_code)}/wards`,
@@ -1841,7 +2191,8 @@
             normalizeAdministrativeText(wardText),
         );
         if (!ward) return false;
-        $("ward").value = ward.ward_code;
+        $("ward").value = ward.ward_name;
+        $("ward_code").value = ward.ward_code;
         return true;
       }
       async function parseCitizenQr() {
@@ -1928,6 +2279,59 @@
         );
         if (radio) radio.checked = true;
       }
+      function syncCurrentTreatment() {
+        const choice = form.querySelector('[name="current_treatment_choice"]:checked')?.value;
+        const field = $("current_treatment");
+        const hasTreatment = choice === "Có";
+        field.disabled = !hasTreatment;
+        if (choice === "Không") field.value = "Không";
+        else if (!choice) field.value = "";
+        else if (field.value.trim().toLocaleLowerCase("vi") === "không") field.value = "";
+      }
+      function syncObstetricHistory() {
+        const choice = form.querySelector('[name="obstetric_history_choice"]:checked')?.value;
+        const field = $("obstetric_history");
+        const hasHistory = choice === "Có";
+        field.disabled = !hasHistory;
+        if (choice === "Không") field.value = "Không";
+        else if (!choice) field.value = "";
+        else if (field.value.trim().toLocaleLowerCase("vi") === "không") field.value = "";
+      }
+      function syncOtherHistoryDetail() {
+        const choice = form.querySelector(`[name="history_${histories.length}"]:checked`)?.value;
+        const field = $("other_history_detail");
+        if (!field) return;
+        field.disabled = choice !== "Có";
+        if (choice !== "Có") field.value = "";
+      }
+      function formatVision(rightField, leftField) {
+        const right = value(rightField);
+        const left = value(leftField);
+        return [right && `MP: ${right}`, left && `MT: ${left}`]
+          .filter(Boolean)
+          .join("; ");
+      }
+      function loadVision(valueText, rightField, leftField) {
+        const text = String(valueText || "").trim();
+        // Keep the slash in visual acuity values such as 8/10 or 10/10.
+        const right = text.match(/(?:^|[;,\s])MP\s*:\s*([^;,]+)/i)?.[1]?.trim();
+        const left = text.match(/(?:^|[;,\s])MT\s*:\s*([^;,]+)/i)?.[1]?.trim();
+        if (right || left) {
+          setValue(rightField, right || "");
+          setValue(leftField, left || "");
+          return;
+        }
+        const legacyPair = text.match(
+          /^\s*(\d+(?:[.,]\d+)?\s*\/\s*\d+(?:[.,]\d+)?)\s*\/\s*(\d+(?:[.,]\d+)?\s*\/\s*\d+(?:[.,]\d+)?)\s*$/,
+        );
+        if (legacyPair) {
+          setValue(rightField, legacyPair[1]);
+          setValue(leftField, legacyPair[2]);
+          return;
+        }
+        setValue(rightField, text);
+        setValue(leftField, "");
+      }
       function loadClinicalResult(index, item) {
         if (!item) return;
         const special = {
@@ -1953,7 +2357,12 @@
             for (const [label, field] of special[index] || []) {
               const prefix = `${label}: `;
               if (line.startsWith(prefix)) {
-                setValue(field, line.slice(prefix.length));
+                const detail = line.slice(prefix.length);
+                if (field === "vision_no_glasses")
+                  loadVision(detail, "vision_no_glasses_right", "vision_no_glasses_left");
+                else if (field === "vision_glasses")
+                  loadVision(detail, "vision_glasses_right", "vision_glasses_left");
+                else setValue(field, detail);
                 return false;
               }
             }
@@ -1965,8 +2374,8 @@
       function loadExamDetails(exam) {
         $("exam_date").value = localDateInputValue(exam.exam_date) || localDateInputValue();
         setValue("reason", exam.exam_reason);
-        setValue("subject_type", exam.subject_type);
-        setValue("payment_source", exam.payment_source);
+        setValue("subject_type", exam.subject_codes || exam.subject_type);
+        setValue("payment_source", exam.payment_source_code || exam.payment_source);
         setValue("height", exam.height_cm);
         setValue("weight", exam.weight_kg);
         setValue("bmi", exam.bmi);
@@ -1975,6 +2384,7 @@
         setValue("physical_classification", exam.physical_classification);
         updateBmi();
         setValue("health_status", exam.health_status);
+        setValue("health_consultation", exam.health_consultation);
         setValue("health_classification", exam.health_classification);
         setValue("conclusion_date", exam.conclusion_date);
         setValue("conclusion_by", exam.conclusion_by);
@@ -1989,10 +2399,20 @@
             "current_treatment",
             exam.additional_history.current_treatment,
           );
+          const treatment = String(exam.additional_history.current_treatment || "").trim().toLocaleLowerCase("vi");
+          const treatmentChoice = treatment && treatment !== "không" && treatment !== "khong" ? "Có" : "Không";
+          const treatmentRadio = form.querySelector(`[name="current_treatment_choice"][value="${treatmentChoice}"]`);
+          if (treatmentRadio) treatmentRadio.checked = true;
+          syncCurrentTreatment();
           setValue(
             "obstetric_history",
             exam.additional_history.obstetric_history,
           );
+          const obstetric = String(exam.additional_history.obstetric_history || "").trim().toLocaleLowerCase("vi");
+          const obstetricChoice = obstetric && obstetric !== "không" && obstetric !== "khong" ? "Có" : "Không";
+          const obstetricRadio = form.querySelector(`[name="obstetric_history_choice"][value="${obstetricChoice}"]`);
+          if (obstetricRadio) obstetricRadio.checked = true;
+          syncObstetricHistory();
         }
         const historiesByCode = Object.fromEntries(
           (exam.personal_histories || []).map((item) => [
@@ -2007,6 +2427,11 @@
               ?.has_condition,
           ),
         );
+        setValue(
+          "other_history_detail",
+          historiesByCode[`H${String(histories.length).padStart(2, "0")}`]?.detail,
+        );
+        syncOtherHistoryDetail();
         const clinicalByCode = Object.fromEntries(
           (exam.clinical_results || []).map((item) => [
             item.examination_code,
@@ -2022,18 +2447,27 @@
           URINALYSIS: "urinalysis",
           URINE_OTHER: "urine_other",
           CHEST_XRAY: "chest_xray",
+          ECG: "ecg",
+          ELECTROCARDIOGRAM: "ecg",
+          ELECTROCARDIOGRAPHY: "ecg",
           OTHER_PARACLINICAL: "other_paraclinical",
           PERIODIC_PARACLINICAL: "periodic_paraclinical",
         };
         const biochemicalFields = Object.fromEntries(
           biochemicalAnalytes.map(([code, , field]) => [code, field]),
         );
+        const periodicServiceFields = Object.fromEntries(
+          periodicServices.map(([code, , field]) => [code, field]),
+        );
         (exam.paraclinical_results || []).forEach((item) => {
           if (labFields[item.test_code])
             setValue(labFields[item.test_code], item.result_value);
           else if (biochemicalFields[item.test_code])
             setValue(biochemicalFields[item.test_code], item.result_value);
+          else if (periodicServiceFields[item.test_code])
+            setValue(periodicServiceFields[item.test_code], item.result_value);
         });
+        applyDefaultHearingValues();
       }
       function updateAge() {
         const birthDate = value("birth_date");
@@ -2077,7 +2511,9 @@
           setValue("identity_number", patient.identity_number);
           setValue("identity_date", patient.identity_issue_date);
           setValue("identity_place", patient.identity_issue_place);
-          setValue("ethnicity", patient.ethnicity);
+          // Older versions stored incorrect codes for Mường, Mông and Dao.
+          // Prefer the saved name so opening a record never changes its meaning.
+          setValue("ethnicity", patient.ethnicity || patient.ethnicity_code);
           setValue("blood_group", patient.blood_group);
           await loadAdministrativeAddress(patient);
           setValue("address_detail", patient.address_detail);
@@ -2121,9 +2557,11 @@
             loadExamDetails(exam);
           } else if (selectedCampaignId()) await loadExamForCampaign();
           else delete state.examId;
+          await applyEmployerServiceDefaults(patient.mst || mst);
           persist();
+          const companyName = await findCompanyName(patient.mst || mst);
           flash(
-            `Đã tải hồ sơ ${patient.full_name}.${state.examId ? ` Lần khám #${state.examId} đang được sử dụng.` : " Bạn có thể chỉnh sửa và bấm Lưu thông tin hành chính."}`,
+            `Đã tải hồ sơ ${patient.full_name}.${companyName ? ` Đơn vị: ${companyName}.` : ""}${state.examId ? ` Lần khám #${state.examId} đang được sử dụng.` : " Bạn có thể chỉnh sửa và bấm Lưu thông tin hành chính."}`,
           );
         } catch (error) {
           flash(error.message, "danger");
@@ -2150,6 +2588,16 @@
               else field.value = "";
             });
         });
+        applyDefaultHearingValues();
+        syncCurrentTreatment();
+        syncObstetricHistory();
+        syncOtherHistoryDetail();
+      }
+      function applyDefaultHearingValues() {
+        ["hearing_right", "hearing_left"].forEach((name) => {
+          const field = $(name);
+          if (field && !field.value.trim()) field.value = "5 / 0.5";
+        });
       }
       async function loadExamForCampaign() {
         const campaignId = selectedCampaignId();
@@ -2171,6 +2619,8 @@
         }
         state.campaignId = campaignId;
         persist();
+        const { mst } = urlPatientIdentifiers();
+        await applyEmployerServiceDefaults(selectedNewPatientMst() || mst);
       }
       async function saveHistory() {
         const examId = await ensureExam();
@@ -2184,11 +2634,13 @@
             detail: value("family_history_detail"),
           }),
         });
+        const treatmentChoice = form.querySelector('[name="current_treatment_choice"]:checked')?.value;
+        const obstetricChoice = form.querySelector('[name="obstetric_history_choice"]:checked')?.value;
         await request(`/exams/${examId}/additional-history`, {
           method: "PUT",
           body: JSON.stringify({
-            current_treatment: value("current_treatment"),
-            obstetric_history: value("obstetric_history"),
+            current_treatment: treatmentChoice === "Có" ? value("current_treatment") : treatmentChoice === "Không" ? "Không" : null,
+            obstetric_history: obstetricChoice === "Có" ? value("obstetric_history") : obstetricChoice === "Không" ? "Không" : null,
           }),
         });
         const items = histories.map((_, i) => {
@@ -2198,6 +2650,7 @@
           return {
             history_code: `H${String(i + 1).padStart(2, "0")}`,
             has_condition: choice ? choice === "Có" : null,
+            detail: i === histories.length - 1 && choice === "Có" ? value("other_history_detail") : null,
           };
         });
         await request(`/exams/${examId}/personal-histories`, {
@@ -2205,6 +2658,7 @@
           body: JSON.stringify(items),
         });
         flash("Đã lưu tiền sử bệnh.");
+        return true;
       }
       async function savePhysical() {
         const examId = await ensureExam();
@@ -2220,12 +2674,13 @@
           }),
         });
         flash("Đã lưu khám thể lực.");
+        return true;
       }
       function specialClinicalResult(index) {
         const extras = {
           11: [
-            ["Thị lực không kính", value("vision_no_glasses")],
-            ["Thị lực có kính", value("vision_glasses")],
+            ["Thị lực không kính", formatVision("vision_no_glasses_right", "vision_no_glasses_left")],
+            ["Thị lực có kính", formatVision("vision_glasses_right", "vision_glasses_left")],
             ["Bệnh mắt", value("eye_disease")],
           ],
           12: [
@@ -2260,6 +2715,7 @@
           body: JSON.stringify(items),
         });
         flash("Đã lưu khám lâm sàng.");
+        return true;
       }
       async function saveLaboratory() {
         const examId = await ensureExam();
@@ -2273,6 +2729,7 @@
           ["URINALYSIS", "Tổng phân tích nước tiểu", "urinalysis"],
           ["URINE_OTHER", "Xét nghiệm nước tiểu khác", "urine_other"],
           ["CHEST_XRAY", "XQ Tim Phổi thẳng", "chest_xray"],
+          ["ECG", "Điện tim", "ecg"],
           ["OTHER_PARACLINICAL", "Cận lâm sàng khác", "other_paraclinical"],
           [
             "PERIODIC_PARACLINICAL",
@@ -2290,32 +2747,45 @@
           const result_value = value(field);
           if (result_value) tests.push({ test_code, test_name, result_value });
         });
+        periodicServices.forEach(([test_code, test_name, field]) => {
+          const result_value = value(field);
+          if (result_value) tests.push({ test_code, test_name, result_value });
+        });
         await request(`/exams/${examId}/paraclinical-results`, {
           method: "PUT",
           body: JSON.stringify(tests),
         });
         flash("Đã lưu khám cận lâm sàng.");
+        return true;
       }
-      async function saveConclusion() {
+      async function saveConclusion(markCompleted = false) {
         const statusField = $("health_status");
         if (!statusField.checkValidity()) {
           statusField.reportValidity();
           return;
         }
         const examId = await ensureExam();
+        const payload = {
+          health_status: value("health_status"),
+          health_consultation: value("health_consultation"),
+          health_classification: value("health_classification"),
+          conclusion_date: value("conclusion_date"),
+          conclusion_by: value("conclusion_by"),
+          conclusion_note: value("conclusion_note"),
+          conclusion_disease_codes: value("conclusion_disease_codes"),
+        };
+        if (markCompleted) payload.status = "Completed";
         await request(`/exams/${examId}`, {
           method: "PATCH",
-          body: JSON.stringify({
-            health_status: value("health_status"),
-            health_classification: value("health_classification"),
-            conclusion_date: value("conclusion_date"),
-            conclusion_by: value("conclusion_by"),
-            conclusion_note: value("conclusion_note"),
-            conclusion_disease_codes: value("conclusion_disease_codes"),
-            status: "Completed",
-          }),
+          body: JSON.stringify(payload),
         });
-        flash("Đã lưu kết luận và hoàn tất lần khám.");
+        flash(
+          markCompleted
+            ? "Đã hoàn thành lần khám. Hồ sơ đủ điều kiện để liên thông khi các dữ liệu bắt buộc đã đầy đủ."
+            : "Đã lưu kết luận. Lần khám chưa được hoàn thành.",
+          "success",
+        );
+        return true;
       }
       const saveActions = {
         administrative: saveAdministrative,
@@ -2328,9 +2798,50 @@
       document.querySelector("#history-rows").innerHTML = histories
         .map(
           (item, i) =>
-            `<tr><td>${i + 1}</td><td>${item}</td><td class="text-center"><input class="form-check-input" type="radio" name="history_${i + 1}" value="Có" aria-label="Có"></td><td class="text-center"><input class="form-check-input" type="radio" name="history_${i + 1}" value="Không" aria-label="Không"></td></tr>`,
+            `<tr><td>${i + 1}</td><td>${item}${i === histories.length - 1 ? '<input id="other_history_detail" class="form-control form-control-sm mt-2" type="text" placeholder="Ghi rõ bệnh khác" disabled>' : ""}</td><td class="text-center"><input class="form-check-input" type="radio" name="history_${i + 1}" value="Có" aria-label="Có"></td><td class="text-center"><input class="form-check-input" type="radio" name="history_${i + 1}" value="Không" aria-label="Không"></td></tr>`,
         )
         .join("");
+      form
+        .querySelectorAll(`[name="history_${histories.length}"]`)
+        .forEach((radio) => radio.addEventListener("change", syncOtherHistoryDetail));
+      syncOtherHistoryDetail();
+      document.querySelectorAll("[data-history-select]").forEach((button) => {
+        button.addEventListener("click", () => {
+          const choice = button.dataset.historySelect;
+          histories.forEach((_, index) => {
+            const radio = form.querySelector(
+              `[name="history_${index + 1}"][value="${choice}"]`,
+            );
+            if (radio) radio.checked = true;
+          });
+          syncOtherHistoryDetail();
+          flash(`Đã chọn tất cả tiền sử bản thân là “${choice}”.`, "info");
+        });
+      });
+      document.querySelector("[data-history-clear]")?.addEventListener("click", () => {
+        form
+          .querySelectorAll('[name="family_history"]')
+          .forEach((radio) => (radio.checked = false));
+        setValue("family_history_detail", "");
+        histories.forEach((_, index) => {
+          form
+            .querySelectorAll(`[name="history_${index + 1}"]`)
+            .forEach((radio) => (radio.checked = false));
+        });
+        setValue("other_history_detail", "");
+        syncOtherHistoryDetail();
+        form
+          .querySelectorAll('[name="current_treatment_choice"]')
+          .forEach((radio) => (radio.checked = false));
+        setValue("current_treatment", "");
+        syncCurrentTreatment();
+        form
+          .querySelectorAll('[name="obstetric_history_choice"]')
+          .forEach((radio) => (radio.checked = false));
+        setValue("obstetric_history", "");
+        syncObstetricHistory();
+        flash("Đã hủy toàn bộ lựa chọn ở Tiền sử bệnh.", "info");
+      });
       document.querySelector("#clinical-rows").innerHTML = clinical
         .map(
           (item, i) =>
@@ -2345,6 +2856,54 @@
         biochemicalNote.placeholder =
           "Có thể ghi thêm kết quả tổng hợp hoặc chú thích";
         biochemicalNote.parentElement.appendChild(biochemicalTable);
+      }
+      const periodicServicesTable = document.createElement("div");
+      periodicServicesTable.className = "mt-3";
+      periodicServicesTable.innerHTML = `<h3 class="subheading mt-0">Bảng kết quả dịch vụ định kỳ</h3><div class="table-responsive"><table class="table table-bordered table-sm align-middle biochemical-results-table mb-0"><thead class="table-success"><tr><th style="width:45%">Dịch vụ</th><th>Kết quả</th></tr></thead><tbody>${periodicServices.map(([, label, field]) => `<tr><th scope="row">${label}</th><td><div class="d-flex align-items-start gap-1"><textarea class="form-control form-control-sm flex-grow-1" name="${field}" rows="2" placeholder="Nhập kết quả ${label}"></textarea><button class="btn btn-outline-success clinical-fill-button flex-shrink-0 fill-normal-periodic" type="button" data-fill-target="${field}" title="Điền Bình thường nếu ô đang trống" aria-label="Điền Bình thường cho ${label} nếu ô đang trống"><i class="bi bi-magic"></i></button></div></td></tr>`).join("")}</tbody></table></div>`;
+      const periodicServicesContainer = $("periodic-services-table");
+      function setQuickFieldValue(field, normalValue) {
+        if (!field) return "unchanged";
+        const currentValue = field.value.trim();
+        if (!currentValue) {
+          field.value = normalValue;
+        } else if (currentValue === normalValue) {
+          field.value = "";
+        } else {
+          field.focus();
+          return "unchanged";
+        }
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+        field.dispatchEvent(new Event("change", { bubbles: true }));
+        field.focus();
+        return currentValue ? "cleared" : "filled";
+      }
+      function fillOrClearQuickFields(fields, normalValue = "Bình thường") {
+        const emptyFields = fields.filter((field) => field && !field.value.trim());
+        if (emptyFields.length) {
+          emptyFields.forEach((field) => setQuickFieldValue(field, normalValue));
+          return { filled: emptyFields.length, cleared: 0 };
+        }
+        const quickFields = fields.filter(
+          (field) => field && field.value.trim() === normalValue,
+        );
+        quickFields.forEach((field) => setQuickFieldValue(field, normalValue));
+        return { filled: 0, cleared: quickFields.length };
+      }
+      if (periodicServicesContainer) {
+        periodicServicesContainer.appendChild(periodicServicesTable);
+        periodicServicesContainer.addEventListener("click", (event) => {
+          const button = event.target.closest(".fill-normal-periodic");
+          if (!button) return;
+          const field = $(button.dataset.fillTarget);
+          const normalValue =
+            button.dataset.fillTarget === "periodic_paps"
+              ? "Không tìm thấy tế bào bất thường"
+              : "Bình thường";
+          const action = setQuickFieldValue(field, normalValue);
+          if (action === "filled") flash(`Đã điền “${normalValue}”.`, "info");
+          else if (action === "cleared") flash("Đã xóa giá trị điền nhanh.", "info");
+          else flash("Ô này đã có nội dung khác; dữ liệu được giữ nguyên.", "warning");
+        });
       }
       const hematologyField = $("hematology");
       const laboratoryRow = biochemicalNote?.closest(".row");
@@ -2411,17 +2970,14 @@
             .split("|")
             .map((name) => $(name))
             .filter(Boolean);
-          const emptyFields = fields.filter((field) => !field.value.trim());
-          emptyFields.forEach((field) => {
-            field.value = "Bình thường";
-            field.dispatchEvent(new Event("input", { bubbles: true }));
-            field.dispatchEvent(new Event("change", { bubbles: true }));
-          });
+          const result = fillOrClearQuickFields(fields);
           flash(
-            emptyFields.length
-              ? `Đã điền “Bình thường” vào ${emptyFields.length} ô trống. Vui lòng rà soát trước khi lưu.`
-              : "Các ô thuộc mục này đã có nội dung; không thay đổi dữ liệu.",
-            emptyFields.length ? "info" : "warning",
+            result.filled
+              ? `Đã điền “Bình thường” vào ${result.filled} ô trống. Vui lòng rà soát trước khi lưu.`
+              : result.cleared
+                ? `Đã xóa ${result.cleared} giá trị điền nhanh.`
+                : "Các ô thuộc mục này đã có nội dung khác; không thay đổi dữ liệu.",
+            result.filled || result.cleared ? "info" : "warning",
           );
         });
       const healthStatusField = $("health_status");
@@ -2433,7 +2989,7 @@
         summaryButton.id = "summarize-clinical-button";
         summaryButton.className =
           "btn btn-outline-primary clinical-summary-button ms-2";
-        summaryButton.title = "Lấy các kết quả khám lâm sàng khác Bình thường";
+        summaryButton.title = "Chỉ lấy kết quả bất thường từ Khám lâm sàng (không lấy cận lâm sàng)";
         summaryButton.setAttribute(
           "aria-label",
           "Tổng hợp kết quả bất thường từ tab Khám lâm sàng",
@@ -2447,27 +3003,10 @@
             if (!result || /^bình thường[.!]?$/iu.test(result)) return;
             summary.push(result);
           };
-          clinical.forEach((_, index) =>
+          // Only the 14 primary rows of tab Khám lâm sàng are included.
+          clinical.slice(0, 14).forEach((_, index) =>
             addIfAbnormal(value(`clinical_${index + 1}`)),
           );
-          [
-            "vision_no_glasses",
-            "vision_glasses",
-            "eye_disease",
-            "hearing_right",
-            "hearing_left",
-            "ent_disease",
-            "upper_jaw",
-            "lower_jaw",
-            "dental_disease",
-          ].forEach((field) => addIfAbnormal(value(field)));
-          [
-            "hematology",
-            "urinalysis",
-            "blood_biochemistry",
-            ...biochemicalAnalytes.map(([, , field]) => field),
-            "chest_xray",
-          ].forEach((field) => addIfAbnormal(value(field)));
           if (!summary.length) {
             flash(
               "Tab Khám lâm sàng chưa có nội dung khác “Bình thường” để tổng hợp.",
@@ -2511,19 +3050,15 @@
           const field = button
             .closest("tr")
             .querySelector('textarea[name^="clinical_"]');
-          if (field.value.trim()) {
-            field.focus();
-            flash("Ô này đã có nội dung nên được giữ nguyên.", "warning");
-            return;
-          }
-          field.value = "Bình thường";
-          field.dispatchEvent(new Event("input", { bubbles: true }));
-          field.dispatchEvent(new Event("change", { bubbles: true }));
-          field.focus();
+          const action = setQuickFieldValue(field, "Bình thường");
+          if (action === "unchanged")
+            flash("Ô này đã có nội dung khác; dữ liệu được giữ nguyên.", "warning");
         });
       const extraClinicalFields = [
-        "vision_no_glasses",
-        "vision_glasses",
+        "vision_no_glasses_right",
+        "vision_no_glasses_left",
+        "vision_glasses_right",
+        "vision_glasses_left",
         "eye_disease",
         "hearing_right",
         "hearing_left",
@@ -2532,9 +3067,15 @@
         "lower_jaw",
         "dental_disease",
       ];
+      const visionClinicalFields = new Set([
+        "vision_no_glasses_right",
+        "vision_no_glasses_left",
+        "vision_glasses_right",
+        "vision_glasses_left",
+      ]);
       extraClinicalFields.forEach((name) => {
         const field = document.querySelector(`[name="${name}"]`);
-        const label = field?.parentElement.querySelector(".form-label");
+        const label = field?.closest(".col-md-6, .col-12")?.querySelector(".form-label");
         if (!field || !label) return;
         label.style.display = "inline-flex";
         label.style.alignItems = "center";
@@ -2543,13 +3084,18 @@
         button.className =
           "btn btn-outline-success clinical-field-fill-button ms-2";
         button.dataset.fillTarget = name;
-        button.title = "Điền Bình thường nếu ô đang trống";
+        const normalValue = visionClinicalFields.has(name) ? "10/10" : "Bình thường";
+        button.title = `Điền ${normalValue} nếu ô đang trống`;
         button.setAttribute(
           "aria-label",
-          `Điền Bình thường cho ${label.textContent.trim()} nếu ô đang trống`,
+          `Điền ${normalValue} cho ${label.textContent.trim()} nếu ô đang trống`,
         );
         button.innerHTML = '<i class="bi bi-magic"></i>';
-        label.insertAdjacentElement("afterend", button);
+        const visionInputGroup = visionClinicalFields.has(name)
+          ? field.closest(".input-group")
+          : null;
+        if (visionInputGroup) visionInputGroup.appendChild(button);
+        else label.insertAdjacentElement("afterend", button);
       });
       document.querySelector("#clinical").addEventListener("click", (event) => {
         const button = event.target.closest(".clinical-field-fill-button");
@@ -2557,34 +3103,31 @@
         const field = document.querySelector(
           `[name="${button.dataset.fillTarget}"]`,
         );
-        if (!field || field.value.trim()) {
-          field?.focus();
-          flash("Ô này đã có nội dung nên được giữ nguyên.", "warning");
-          return;
-        }
-        field.value = "Bình thường";
-        field.dispatchEvent(new Event("input", { bubbles: true }));
-        field.dispatchEvent(new Event("change", { bubbles: true }));
-        field.focus();
+        const normalValue = visionClinicalFields.has(button.dataset.fillTarget)
+          ? "10/10"
+          : "Bình thường";
+        const action = setQuickFieldValue(field, normalValue);
+        if (action === "unchanged")
+          flash("Ô này đã có nội dung khác; dữ liệu được giữ nguyên.", "warning");
       });
       document
         .querySelector("#fill-normal-clinical")
         .addEventListener("click", () => {
-          const emptyFields = [
+          const fields = [
             ...document.querySelectorAll(
               '#clinical-rows textarea[name^="clinical_"]',
             ),
-          ].filter((field) => !field.value.trim());
-          emptyFields.forEach((field) => {
-            field.value = "Bình thường";
-            field.dispatchEvent(new Event("input", { bubbles: true }));
-            field.dispatchEvent(new Event("change", { bubbles: true }));
-          });
+          ].filter(
+            (field) => field.name !== "clinical_11",
+          );
+          const result = fillOrClearQuickFields(fields);
           flash(
-            emptyFields.length
-              ? `Đã điền “Bình thường” vào ${emptyFields.length} ô trống. Vui lòng rà soát trước khi lưu.`
-              : "Các ô kết quả đã có nội dung; không thay đổi dữ liệu.",
-            emptyFields.length ? "info" : "warning",
+            result.filled
+              ? `Đã điền “Bình thường” vào ${result.filled} ô trống. Vui lòng rà soát trước khi lưu.`
+              : result.cleared
+                ? `Đã xóa ${result.cleared} giá trị điền nhanh.`
+                : "Các ô kết quả đã có nội dung khác; không thay đổi dữ liệu.",
+            result.filled || result.cleared ? "info" : "warning",
           );
         });
       Object.entries({
@@ -2611,16 +3154,40 @@
           step === "conclusion"
             ? '<button id="save-and-download-a4-conclusion" type="button" class="btn btn-outline-primary ms-2" data-default-label="<i class=&quot;bi bi-file-earmark-word&quot;></i> Lưu và Tải phiếu A4"><i class="bi bi-file-earmark-word"></i> Lưu và Tải phiếu A4</button>'
             : "";
+        const completeButton =
+          step === "conclusion"
+            ? '<button id="complete-conclusion" type="button" class="btn btn-success">Hoàn thành</button>'
+            : "";
         document
           .querySelector(`#${step} .card-body`)
           .insertAdjacentHTML(
             "beforeend",
-            `<div class="mt-4 d-flex flex-wrap justify-content-end align-items-center gap-2 no-print">${backButton}${a4Button}<button type="button" class="btn btn-success save-step" data-step="${step}">${label}</button>${examDateInput}${conclusionA4Button}</div>`,
+            `<div class="mt-4 d-flex flex-wrap justify-content-end align-items-center gap-2 no-print">${backButton}${a4Button}<button type="button" class="btn btn-success save-step" data-step="${step}">${label}</button>${completeButton}${examDateInput}${conclusionA4Button}</div>`,
           );
       });
       $("exam_date").value = localDateInputValue();
       $("exam_date").addEventListener("input", validateExamDateInput);
       document.addEventListener("click", async (event) => {
+        const completeButton = event.target.closest("#complete-conclusion");
+        if (completeButton) {
+          completeButton.disabled = true;
+          const label = completeButton.textContent;
+          completeButton.innerHTML =
+            '<span class="spinner-border spinner-border-sm me-1"></span>Đang hoàn thành';
+          try {
+            const completed = await saveConclusion(true);
+            if (completed) {
+              backToPatientList();
+              return;
+            }
+          } catch (error) {
+            flash(error.message, "danger");
+          } finally {
+            completeButton.disabled = false;
+            completeButton.textContent = label;
+          }
+          return;
+        }
         const button = event.target.closest(".save-step");
         if (!button) return;
         button.disabled = true;
@@ -2628,7 +3195,28 @@
         button.innerHTML =
           '<span class="spinner-border spinner-border-sm me-1"></span>Đang lưu';
         try {
-          await saveActions[button.dataset.step]();
+          const saved = await saveActions[button.dataset.step]();
+          if (saved === true) {
+            const nextTabByStep = {
+              administrative: "#history",
+              history: "#physical",
+              physical: "#clinical",
+              clinical: "#laboratory",
+              laboratory: "#conclusion",
+            };
+            const nextTab = nextTabByStep[button.dataset.step];
+            if (nextTab) {
+              showFormTab(nextTab);
+              if (button.dataset.step === "history") {
+                window.setTimeout(() => {
+                  const heightField = $("height");
+                  heightField?.scrollIntoView({ behavior: "smooth", block: "center" });
+                  heightField?.focus({ preventScroll: true });
+                }, 120);
+              }
+            }
+            else if (button.dataset.step === "conclusion") focusCompleteButton();
+          }
         } catch (error) {
           flash(error.message, "danger");
         } finally {
@@ -2642,6 +3230,7 @@
           if (!isNewPatientRequest()) return;
           try {
             await loadNewPatientCampaigns(event.target.value);
+            await applyEmployerServiceDefaults(selectedNewPatientMst());
             delete state.examId;
             delete state.campaignId;
             persist();
@@ -2656,15 +3245,37 @@
           flash(error.message, "danger");
         }
       });
+      $("province").addEventListener("input", syncProvinceCode);
+      $("province").addEventListener("input", showProvinceSuggestions);
+      $("province").addEventListener("focus", showProvinceSuggestions);
       $("province").addEventListener("change", async () => {
         try {
-          await loadAdministrativeWards(value("province"));
+          const province = syncProvinceCode();
+          await loadAdministrativeWards(province?.province_code || null);
         } catch (error) {
           flash(
             `Không tải được danh mục Phường/Xã: ${error.message}`,
             "danger",
           );
         }
+      });
+      $("province").addEventListener("blur", () => setTimeout(hideProvinceSuggestions, 150));
+      $("ward").addEventListener("input", syncWardCode);
+      $("ward").addEventListener("input", showWardSuggestions);
+      $("ward").addEventListener("focus", showWardSuggestions);
+      $("ward").addEventListener("change", syncWardCode);
+      $("ward").addEventListener("blur", () => setTimeout(hideWardSuggestions, 150));
+      form.querySelectorAll('[name="current_treatment_choice"]').forEach((radio) =>
+        radio.addEventListener("change", syncCurrentTreatment),
+      );
+      syncCurrentTreatment();
+      form.querySelectorAll('[name="obstetric_history_choice"]').forEach((radio) =>
+        radio.addEventListener("change", syncObstetricHistory),
+      );
+      syncObstetricHistory();
+      document.addEventListener("click", (event) => {
+        if (!event.target.closest(".ward-autocomplete")) hideWardSuggestions();
+        if (!event.target.closest(".province-autocomplete")) hideProvinceSuggestions();
       });
       $("birth_date").addEventListener("change", updateAge);
       document
@@ -2708,6 +3319,7 @@
               button.innerHTML = button.dataset.defaultLabel;
               return;
             }
+            focusCompleteButton();
             await downloadExamWord("a4-conclusion", button);
           } catch (error) {
             flash(error.message, "danger");
@@ -2741,10 +3353,14 @@
       });
       $("height").addEventListener("input", updateBmi);
       $("weight").addEventListener("input", updateBmi);
+      $("conclusion_by").addEventListener("input", applySelectedDoctorTitle);
+      $("conclusion_by").addEventListener("change", applySelectedDoctorTitle);
       form.addEventListener("submit", (event) => {
         event.preventDefault();
         saveConclusion().catch((error) => flash(error.message, "danger"));
       });
+      loadExamReasonSuggestions();
+      loadConclusionCatalogSuggestions();
       if (
         isNewPatientRequest() ||
         urlPatientId() ||

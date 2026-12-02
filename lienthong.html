@@ -159,7 +159,7 @@
             </div>
           </div>
           <hr>
-          <p class="small mb-0"><strong>Giao thức bộ điều hợp:</strong> trang gọi <code>GET /certificates</code>, sau đó <code>POST /sign</code> với XML UTF-8 và mã chứng thư. Bridge NC-CA chỉ lắng nghe localhost, không gửi PIN/private key ra máy chủ.</p>
+          <p class="small mb-0"><strong>Giao thức bộ điều hợp:</strong> trang gọi <code>POST /select-certificate</code> để Bridge mở hộp thoại native, sau đó <code>POST /sign</code> với XML UTF-8 và mã chứng thư. Bridge NC-CA chỉ lắng nghe localhost, không gửi PIN/private key ra máy chủ.</p>
         </div>
       </div>
     </section>
@@ -200,7 +200,7 @@
 
   <script src="menu-loader.js"></script>
   <script>
-    let API = `${location.protocol === 'http:' ? location.origin : 'http://localhost:5500'}/api/v1`;
+    let API = `${location.origin}/api/v1`;
     window.applyKskDesktopSettings = settings => {
       if (!settings) return;
       window.KSK_DESKTOP_CONFIG = settings;
@@ -408,8 +408,8 @@
       if (!raw) throw new Error('Hãy nhập địa chỉ Local Signer Bridge trên máy đang cắm USB Token.');
       let url;
       try { url = new URL(raw); } catch { throw new Error('Địa chỉ Local Signer Bridge không hợp lệ.'); }
-      if (!['http:', 'https:'].includes(url.protocol) || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) {
-        throw new Error('Vì an toàn, Local Signer Bridge chỉ được phép chạy tại localhost hoặc 127.0.0.1.');
+      if (!['http:', 'https:'].includes(url.protocol) || url.hostname !== '127.0.0.1') {
+        throw new Error('Vì an toàn, Local Signer Bridge chỉ được phép kết nối tại 127.0.0.1.');
       }
       return raw;
     }
@@ -453,11 +453,12 @@
       const label = button.textContent;
       button.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Đang tìm chứng thư';
       try {
-        const response = await fetch(`${baseUrl}/certificates`, { headers: { Accept: 'application/json' } });
+        const response = await fetch(`${baseUrl}/select-certificate`, { method: 'POST', headers: { Accept: 'application/json' } });
         const body = await response.json().catch(() => null);
-        if (!response.ok) throw new Error(`Local Signer Bridge trả về HTTP ${response.status}.`);
-        const list = normalizeCertificates(body);
-        if (!list.length) throw new Error('Không tìm thấy chứng thư RSA trong CurrentUser\\My. Hãy cắm Token NC-CA, cài/khởi động Token Manager NC-CA bằng cùng tài khoản đang mở trình duyệt, sau đó khởi động lại Local Signer Bridge.');
+        if (!response.ok) throw new Error(body?.detail || `Local Signer Bridge trả về HTTP ${response.status}.`);
+        if (body?.cancelled) { show('Chưa chọn chứng thư số trong cửa sổ Token Manager.', 'warning'); return; }
+        const list = normalizeCertificates(body?.certificate ? [body.certificate] : []);
+        if (!list.length) throw new Error('Bridge không nhận được chứng thư đã chọn. Hãy cắm Token NC-CA, mở Token Manager bằng cùng tài khoản đang mở Bridge, sau đó thử lại.');
         certificates.clear();
         const select = el('certificate-select');
         select.innerHTML = '<option value="">-- Chọn chứng thư số --</option>';
@@ -471,7 +472,7 @@
         select.disabled = false;
         select.value = list[0].id;
         displayCertificate(list[0]);
-        show(`Đã tìm thấy ${list.length} chứng thư số. Hãy kiểm tra chứng thư đang được chọn trước khi ký.`, 'success');
+        show('Đã nhận chứng thư được chọn trong hộp thoại native. Khi ký, chỉ nhập PIN trong cửa sổ CSP/Token Manager.', 'success');
       } catch (error) {
         print({ local_signer_error: error.message });
         show(`${escapeHtml(error.message)} Nếu công cụ ký số đang chạy nhưng vẫn lỗi, cần cấu hình CORS cho nguồn ${escapeHtml(location.origin)} theo hướng dẫn của nhà cung cấp.`, 'warning');
@@ -504,7 +505,7 @@
           })
         });
         const body = await response.json().catch(() => null);
-        if (!response.ok) throw new Error(`Ký số không thành công (HTTP ${response.status}).`);
+        if (!response.ok) throw new Error(body?.detail || `Ký số không thành công (HTTP ${response.status}).`);
         const signature = body?.signature || body?.data?.signature;
         if (!signature || typeof signature !== 'string') throw new Error('Local Signer Bridge không trả về trường signature Base64.');
         el('signature').value = signature.trim();
@@ -560,12 +561,15 @@
           if (data?.data?.content !== el('encoded-xml').value) throw new Error('Base64 trong gói JSON không khớp nội dung đã encode ở bước 4.');
           preparedEnvelope = data; workflow.envelope = true; el('prepared-json').textContent = JSON.stringify(data, null, 2); updateWorkflow();
         } else {
-          data = await call('/lien-thong/push-envelope', { method: 'POST', body: JSON.stringify(preparedEnvelope) });
+          const examId = el('xml-exam').value;
+          data = await call(`/lien-thong/push-envelope?exam_id=${encodeURIComponent(examId)}`, { method: 'POST', body: JSON.stringify(preparedEnvelope) });
           workflow.envelope = false; updateWorkflow();
         }
         print(data);
         show(action === 'push'
-          ? 'Đã gửi yêu cầu. Hãy lưu mã giao dịch và kiểm tra Lịch sử liên thông trên HSSK Hà Nội.'
+          ? data?.local_recording?.status === 'Linked'
+            ? 'Cổng HSSK đã xác nhận thành công. Hồ sơ đã được ghi nhận vào Danh sách HS đã liên thông.'
+            : 'Đã gửi yêu cầu nhưng cổng HSSK chưa xác nhận thành công; hồ sơ chưa được ghi nhận là đã liên thông.'
           : action === 'prepare' ? 'Đã đóng gói JSON. Kiểm tra header, content Base64 và signature trước khi gửi.'
           : action === 'login' ? 'Đăng nhập thành công.' : 'Đã hoàn tất thao tác.', 'success');
       } catch (error) {

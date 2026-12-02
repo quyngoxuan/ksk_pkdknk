@@ -1,0 +1,152 @@
+/* Shared mobile layout rules for every KSK web page loaded through menu-loader. */
+@media (max-width: 767.98px) {
+  html,
+  body {
+    max-width: 100%;
+    overflow-x: hidden;
+  }
+
+  .container,
+  .container-fluid {
+    --bs-gutter-x: 1rem;
+  }
+
+  .hero,
+  .page-header {
+    margin-bottom: 1rem !important;
+  }
+
+  .hero .container,
+  .page-header .container {
+    padding-top: 1.15rem !important;
+    padding-bottom: 1.15rem !important;
+  }
+
+  .hero .container.d-flex,
+  .page-header .container.d-flex {
+    align-items: stretch !important;
+    flex-direction: column;
+  }
+
+  .hero .container.d-flex > .btn,
+  .hero .container.d-flex > a.btn,
+  .page-header .container.d-flex > .btn,
+  .page-header .container.d-flex > a.btn {
+    align-self: stretch;
+    text-align: center;
+  }
+
+  .hero h1.h3,
+  .page-header h1.h3 {
+    font-size: 1.3rem;
+  }
+
+  .card-body.p-md-4,
+  .card-body.p-md-5 {
+    padding: 1rem !important;
+  }
+
+  .table-wrap,
+  .table-responsive {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .table-wrap > table,
+  main .table-responsive > table {
+    min-width: 640px;
+  }
+
+  .table-wrap th,
+  .table-wrap td {
+    white-space: nowrap;
+  }
+
+  .table-wrap td {
+    max-width: 18rem;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  .biochemical-results-table {
+    min-width: 0 !important;
+  }
+
+  .d-flex.flex-wrap > .form-control[style*="width"],
+  .d-flex.flex-wrap > .form-select[style*="width"] {
+    flex: 1 0 100%;
+    width: 100% !important;
+  }
+
+  .filters .form-control,
+  .filters .form-select {
+    width: 100% !important;
+  }
+
+  .filters .btn {
+    width: 100%;
+  }
+
+  .filter-toolbar {
+    align-items: stretch !important;
+    flex-direction: column;
+  }
+
+  .filter-row {
+    flex-wrap: wrap !important;
+    overflow: visible !important;
+  }
+
+  .filter-row > div,
+  .filter-row > button,
+  .filter-row > select {
+    flex: 1 0 100% !important;
+    width: 100% !important;
+  }
+
+  .list-summary-toolbar {
+    align-items: center !important;
+    flex-wrap: wrap !important;
+    justify-content: flex-start !important;
+  }
+
+  .list-summary-toolbar #patient-count {
+    flex: 1 0 100%;
+  }
+
+  .list-summary-toolbar nav {
+    flex: 1 0 100%;
+  }
+
+  .pagination {
+    flex-wrap: wrap;
+  }
+
+  .btn:not(.btn-sm),
+  .form-control,
+  .form-select {
+    min-height: 2.5rem;
+  }
+
+  .btn-group {
+    flex-wrap: wrap;
+  }
+
+  .exam-context-row {
+    align-items: stretch !important;
+    flex-direction: column;
+    overflow: visible !important;
+  }
+
+  .exam-context-row > *,
+  #new-patient-scope > * {
+    width: 100% !important;
+  }
+
+  #new_patient_company,
+  #campaign_id {
+    width: 100% !important;
+  }
+}

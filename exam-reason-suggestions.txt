@@ -1,0 +1,9 @@
+# Mỗi dòng là một gợi ý cho trường "Lý do khám sức khỏe".
+# Có thể bổ sung, sửa hoặc xóa các dòng này mà không cần sửa mã giao diện.
+KSK
+Khám sức khỏe định kỳ
+Khám sức khỏe đi làm
+Khám sức khỏe đi học
+Khám sức khỏe tuyển dụng
+Khám sức khỏe lái xe
+Khám sức khỏe theo Thông tư 25

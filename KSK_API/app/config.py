@@ -13,9 +13,13 @@ class Settings(BaseSettings):
     app_env: str = "development"
     sql_server: str
     sql_database: str = "PKNK_KSK"
-    sql_username: str
-    sql_password: str
-    sql_driver: str = "SQL Server Native Client 11.0"
+    # Leave these empty to use Windows Integrated Authentication for the
+    # account that runs the API service.
+    sql_username: str = ""
+    sql_password: str = ""
+    # Microsoft ODBC Driver 17 is the deployment baseline.  Native Client 11
+    # is obsolete and normally is not installed on newer Windows servers.
+    sql_driver: str = "ODBC Driver 17 for SQL Server"
     sql_trust_server_certificate: str = "yes"
     cors_origins: str = "http://localhost:5500,http://127.0.0.1:5500"
     lien_thong_base_url: str = "https://api-hssk.hanoi.gov.vn"
@@ -37,11 +41,12 @@ class Settings(BaseSettings):
 
     @property
     def database_url(self) -> str:
-        connection = (
-            f"DRIVER={{{self.sql_driver}}};SERVER={self.sql_server};DATABASE={self.sql_database};"
-            f"UID={self.sql_username};PWD={self.sql_password};"
-            f"TrustServerCertificate={self.sql_trust_server_certificate};"
-        )
+        connection = f"DRIVER={{{self.sql_driver}}};SERVER={self.sql_server};DATABASE={self.sql_database};"
+        if self.sql_username.strip() and self.sql_password:
+            connection += f"UID={self.sql_username};PWD={self.sql_password};"
+        else:
+            connection += "Trusted_Connection=yes;"
+        connection += f"TrustServerCertificate={self.sql_trust_server_certificate};"
         return f"mssql+pyodbc:///?odbc_connect={quote_plus(connection)}"
 
     @property

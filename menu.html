@@ -3,33 +3,81 @@
   aria-label="Điều hướng chính"
 >
   <div class="container-fluid shell py-2">
-    <div class="app-menu">
+    <div class="app-menu-mobile-header">
+      <button class="app-menu-toggle" type="button" aria-label="Mở menu điều hướng" title="Menu" aria-expanded="false" aria-controls="app-main-menu">
+        <i class="bi bi-list"></i>
+      </button>
+    </div>
+    <div class="app-menu" id="app-main-menu">
       <a data-menu="home" href="main.html"
         ><i class="bi bi-house-door"></i>Trang chính</a
       >
-      <a data-menu="records" href="list.html"
-        ><i class="bi bi-people"></i>Danh sách hồ sơ</a
-      >
-      <a
-        data-menu="new-record"
-        href="ksk-tu-du-18.html?SHS=0&amp;MST=0912345687&amp;CampaignId=10003"
-        ><i class="bi bi-clipboard2-plus"></i>Thêm HS KSK</a
-      >
-      <a data-menu="import" href="import.html"
-        ><i class="bi bi-file-earmark-arrow-up"></i>Nhập Excel</a
-      >
-      <a data-menu="company" href="listCompany.html"
-        ><i class="bi bi-buildings"></i>Đơn vị</a
-      >
-      <a data-menu="campaign" href="listCampaign.html"
-        ><i class="bi bi-calendar2-week"></i>Đợt khám</a
-      >
-      <a data-menu="linkage" href="lienthong.html"
-        ><i class="bi bi-send-check"></i>Liên thông</a
-      >
-      <a data-menu="linked-records" href="listLinked.html"
-        ><i class="bi bi-patch-check"></i>Danh sách HS đã liên thông</a
-      >
+      <details class="app-menu-dropdown" data-menu-group="company-management">
+        <summary><i class="bi bi-buildings"></i>Quản lý doanh nghiệp khám<i class="bi bi-chevron-down dropdown-caret"></i></summary>
+        <div class="app-menu-dropdown-panel">
+          <a data-menu="company" href="listCompany.html"
+            ><i class="bi bi-buildings"></i>Đơn vị</a
+          >
+          <a data-menu="campaign" href="listCampaign.html"
+            ><i class="bi bi-calendar2-week"></i>Đợt khám</a
+          >
+        </div>
+      </details>
+      <details class="app-menu-dropdown" data-menu-group="records-management">
+        <summary><i class="bi bi-folder2-open"></i>Quản lý hồ sơ<i class="bi bi-chevron-down dropdown-caret"></i></summary>
+        <div class="app-menu-dropdown-panel">
+          <a data-menu="records" href="list.html"
+            ><i class="bi bi-people"></i>Danh sách hồ sơ</a
+          >
+          <a
+            data-menu="new-record"
+            href="ksk-tu-du-18.html?SHS=0&amp;MST=0912345687&amp;CampaignId=10003"
+            ><i class="bi bi-clipboard2-plus"></i>Thêm HS SK</a
+          >
+          <a data-menu="import" href="import.html"
+            ><i class="bi bi-file-earmark-arrow-up"></i>Nhập Excel</a
+          >
+        </div>
+      </details>
+      <details class="app-menu-dropdown" data-menu-group="business-catalog">
+        <summary><i class="bi bi-collection"></i>Danh mục nghiệp vụ<i class="bi bi-chevron-down dropdown-caret"></i></summary>
+        <div class="app-menu-dropdown-panel">
+          <a data-menu="healthcare-content" href="healthcareContentGroups.html"
+            ><i class="bi bi-ui-checks-grid"></i>Nhóm nội dung khám - Xét nghiệm</a
+          >
+          <a data-menu="services" href="serviceCatalog.html"
+            ><i class="bi bi-list-check"></i>Danh sách dịch vụ</a
+          >
+          <a data-menu="titles" href="titleCatalog.html"
+            ><i class="bi bi-person-vcard"></i>Danh mục chức danh</a
+          >
+          <a data-menu="doctors" href="doctorCatalog.html"
+            ><i class="bi bi-person-badge"></i>Danh mục bác sĩ</a
+          >
+          <a data-menu="provinces" href="administrativeCatalog.html?type=province"><i class="bi bi-map"></i>Danh mục tỉnh/thành</a>
+          <a data-menu="wards" href="administrativeCatalog.html?type=ward"><i class="bi bi-geo-alt"></i>Danh mục phường/xã</a>
+          <a data-menu="ethnicities" href="ethnicityCatalog.html"><i class="bi bi-people"></i>Danh mục dân tộc</a>
+        </div>
+      </details>
+      <details class="app-menu-dropdown" data-menu-group="reports">
+        <summary><i class="bi bi-bar-chart-line"></i>Báo cáo<i class="bi bi-chevron-down dropdown-caret"></i></summary>
+        <div class="app-menu-dropdown-panel">
+          <a data-menu="report-exam-visits" href="reportExamVisits.html"
+            ><i class="bi bi-clipboard-data"></i>Thống kê lượt khám</a
+          >
+        </div>
+      </details>
+      <details class="app-menu-dropdown" data-menu-group="linkage">
+        <summary><i class="bi bi-send-check"></i>Liên thông dữ liệu<i class="bi bi-chevron-down dropdown-caret"></i></summary>
+        <div class="app-menu-dropdown-panel">
+          <a data-menu="linkage" href="lienthong.html"
+            ><i class="bi bi-send-check"></i>Liên thông</a
+          >
+          <a data-menu="linked-records" href="listLinked.html"
+            ><i class="bi bi-patch-check"></i>Danh sách HS đã liên thông</a
+          >
+        </div>
+      </details>
     </div>
   </div>
 </nav>

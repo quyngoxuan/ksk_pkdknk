@@ -77,9 +77,9 @@
         border-collapse: separate;
         border-spacing: 0;
         table-layout: fixed;
-        min-width: 1280px;
+        min-width: 1200px;
       }
-      /* Give the patient's name more room while keeping the address compact. */
+      /* Keep the name compact so status and address remain easy to scan. */
       #patient-list-table th:nth-child(1),
       #patient-list-table td:nth-child(1) {
         width: 40px;
@@ -87,7 +87,12 @@
       }
       #patient-list-table th:nth-child(2),
       #patient-list-table td:nth-child(2) {
-        width: 235px;
+        width: 165px;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+      #patient-list-table td:nth-child(2) {
+        font-size: 14px;
       }
       #patient-list-table th:nth-child(3),
       #patient-list-table td:nth-child(3) {
@@ -96,18 +101,21 @@
       }
       #patient-list-table th:nth-child(4),
       #patient-list-table td:nth-child(4) {
-        width: 100px;
+        width: 88px;
         text-align: center;
+        white-space: nowrap;
       }
       #patient-list-table th:nth-child(5),
       #patient-list-table td:nth-child(5) {
-        width: 120px;
+        width: 112px;
         text-align: center;
+        white-space: nowrap;
       }
       #patient-list-table th:nth-child(6),
       #patient-list-table td:nth-child(6) {
-        width: 100px;
+        width: 96px;
         text-align: center;
+        white-space: nowrap;
       }
       #patient-list-table th:nth-child(8),
       #patient-list-table td:nth-child(8) {
@@ -118,6 +126,11 @@
       #patient-list-table th:nth-child(9),
       #patient-list-table td:nth-child(9) {
         width: 40px;
+        text-align: center;
+      }
+      #patient-list-table th:nth-child(10),
+      #patient-list-table td:nth-child(10) {
+        width: 200px;
         text-align: center;
       }
 
@@ -139,6 +152,33 @@
       }
       #patient-list-table tbody tr:hover > * {
         background-color: #f5faf8;
+      }
+      #patient-list-table tbody tr.row-completed > * {
+        background-color: #e7f6ed;
+      }
+      #patient-list-table tbody tr.row-incomplete > * {
+        background-color: #fff6e6;
+      }
+      #patient-list-table tbody tr.row-completed:hover > * {
+        background-color: #d6f0e1;
+      }
+      #patient-list-table tbody tr.row-incomplete:hover > * {
+        background-color: #ffedcc;
+      }
+      #patient-list-table tbody tr.row-return-focus > * {
+        background-color: #cfe2ff !important;
+        animation: patient-return-highlight 2.4s ease-out;
+      }
+      @keyframes patient-return-highlight {
+        from { background-color: #9ec5fe; }
+        to { background-color: #cfe2ff; }
+      }
+      .completion-icon {
+        display: inline-flex;
+        align-items: center;
+        font-size: 1.15rem;
+        line-height: 1;
+        cursor: help;
       }
       .filter-row {
         display: flex;
@@ -165,6 +205,9 @@
       .company-filter,
       .campaign-filter {
         width: 240px;
+      }
+      .exam-date-filter {
+        width: 155px;
       }
     </style>
   </head>
@@ -235,11 +278,18 @@
                 />
               </div>
               <div class="company-filter">
-                <label class="form-label visually-hidden" for="company-filter"
+                <label class="form-label visually-hidden" for="company-search"
                   >Đơn vị</label
-                ><select id="company-filter" class="form-select">
-                  <option value="">Tất cả đơn vị</option>
-                </select>
+                ><input
+                  id="company-search"
+                  class="form-control"
+                  list="company-options"
+                  autocomplete="off"
+                  placeholder="Tìm tên hoặc MST đơn vị"
+                  aria-label="Tìm đơn vị"
+                />
+                <datalist id="company-options"></datalist>
+                <input id="company-filter" type="hidden" value="" />
               </div>
               <div class="campaign-filter">
                 <label class="form-label visually-hidden" for="campaign-filter"
@@ -247,6 +297,17 @@
                 ><select id="campaign-filter" class="form-select" disabled>
                   <option value="">Chọn đơn vị để lọc gói khám</option>
                 </select>
+              </div>
+              <div class="exam-date-filter">
+                <label class="form-label visually-hidden" for="exam-date-filter"
+                  >Ngày khám</label
+                ><input
+                  id="exam-date-filter"
+                  class="form-control"
+                  type="date"
+                  title="Lọc theo ngày khám"
+                  aria-label="Ngày khám"
+                />
               </div>
               <button
                 id="search-button"
@@ -258,15 +319,18 @@
               <select
                 id="export-format"
                 class="form-select text-nowrap"
-                style="width: 190px"
+                style="width: 185px"
                 aria-label="Chọn loại file xuất"
               >
                 <option value="">Chọn loại Export</option>
                 <option value="excel">Excel- Danh sách</option>
+                <option value="excel-results">Excel-Danh Sách Kết quả</option>
                 <option value="template">Excel-Nhập Dữ Liệu</option>
                 <option value="word-all">Mẫu KSK không có ảnh</option>
                 <option value="word-photo-all">Mẫu KSK có ảnh</option>
+                <option value="payment-qr-a5">In QR thanh toán A5</option>
                 <option value="a4-all">Phiếu A4</option>
+                <option value="a4-results-all">Phiếu A4 - Kết quả</option>
               </select>
               <button
                 id="export-button"
@@ -293,12 +357,47 @@
               </button>
             </div>
           </div>
+          <div class="d-flex flex-wrap align-items-center gap-3 mb-3">
+            <div class="d-flex align-items-center gap-2">
+            <label class="small text-secondary text-nowrap" for="completion-filter"
+              >Trạng thái</label
+            >
+            <select
+              id="completion-filter"
+              class="form-select form-select-sm"
+              style="width: auto"
+            >
+              <option value="all">Tất cả</option>
+              <option value="completed">Đã hoàn thành</option>
+              <option value="incomplete">Chưa hoàn thành</option>
+            </select>
+            </div>
+            <div class="d-flex align-items-center gap-2">
+            <label class="small text-secondary text-nowrap" for="issued-filter">Phát hồ sơ</label>
+            <select id="issued-filter" class="form-select form-select-sm" style="width:auto"><option value="all">Tất cả</option><option value="yes">Đã phát</option><option value="no">Chưa phát</option></select>
+            </div>
+            <div class="d-flex align-items-center gap-2">
+            <label class="small text-secondary text-nowrap" for="received-filter">Thu hồ sơ</label>
+            <select id="received-filter" class="form-select form-select-sm" style="width:auto"><option value="all">Tất cả</option><option value="yes">Đã thu</option><option value="no">Chưa thu</option></select>
+            </div>
+            <div class="d-flex align-items-center gap-2">
+            <label class="small text-secondary text-nowrap" for="linkage-filter"
+              >Liên thông</label
+            >
+            <select
+              id="linkage-filter"
+              class="form-select form-select-sm"
+              style="width: auto"
+            >
+              <option value="all">Tất cả</option>
+              <option value="linked">Đã liên thông</option>
+              <option value="unlinked">Chưa liên thông</option>
+            </select>
+            </div>
+          </div>
           <div id="status" class="small text-secondary mb-3"></div>
-          <div class="d-flex justify-content-end align-items-center gap-3 mb-2">
-            <span
-              id="patient-count"
-              class="small text-secondary text-nowrap"
-            ></span>
+          <div class="list-summary-toolbar d-flex justify-content-end align-items-center gap-3 mb-2">
+            <span id="patient-count" class="small text-secondary text-nowrap"></span>
             <label class="small text-secondary text-nowrap" for="page-size-top"
               >Số dòng/trang</label
             >
@@ -350,7 +449,7 @@
                   <th>Địa chỉ</th>
                   <th>Ngày khám</th>
                   <th>SHS</th>
-                  <th></th>
+                  <th aria-label="Trạng thái"></th>
                 </tr>
               </thead>
               <tbody id="patient-list"></tbody>
@@ -398,12 +497,17 @@
     </main>
     <script src="menu-loader.js"></script>
     <script>
-      const API = `${location.protocol === "http:" ? location.origin : "http://localhost:5500"}/api/v1`;
+      // Use the same host as the page. This also works through Cloudflare,
+      // where an HTTPS public domain proxies requests to the KSK API server.
+      const API = `${location.origin}/api/v1`;
       const body = document.getElementById("patient-list");
       const status = document.getElementById("status");
       const patientCount = document.getElementById("patient-count");
       const companyFilter = document.getElementById("company-filter");
+      const companySearch = document.getElementById("company-search");
+      const companyOptions = document.getElementById("company-options");
       const campaignFilter = document.getElementById("campaign-filter");
+      const examDateFilter = document.getElementById("exam-date-filter");
       const addPatientButton = document.getElementById("add-patient-button");
       const exportFormat = document.getElementById("export-format");
       const exportButton = document.getElementById("export-button");
@@ -419,6 +523,10 @@
         "delete-campaign-button",
       );
       const paginationInfo = document.getElementById("pagination-info");
+      const completionFilter = document.getElementById("completion-filter");
+      const issuedFilter = document.getElementById("issued-filter");
+      const receivedFilter = document.getElementById("received-filter");
+      const linkageFilter = document.getElementById("linkage-filter");
       const pageSizeSelect = document.getElementById("page-size");
       const pageSizeTopSelect = document.getElementById("page-size-top");
       const previousPageButton = document.getElementById("previous-page");
@@ -436,6 +544,32 @@
       let pageSize = Number(pageSizeSelect.value);
       let patientRowsCache = [];
       let patientRowsCacheKey = "";
+      const handoverPending = new Set();
+      window.toggleHandover = async (patientId, field) => {
+        const campaignId = campaignFilter.value;
+        const item = patientRowsCache.find(row => Number(row.patient_id) === patientId);
+        const pendingKey = `${campaignId}:${patientId}`;
+        if (!item || !campaignId || handoverPending.has(pendingKey)) return;
+        handoverPending.add(pendingKey);
+        try {
+          const response = await fetch(`${API}/patients/${patientId}/campaigns/${encodeURIComponent(campaignId)}/document-handover`, {
+            method: "PATCH", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ [field]: !item[field] }),
+          });
+          const result = await response.json().catch(() => ({}));
+          if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : `Lỗi API (${response.status})`);
+          item.document_issued = result.document_issued;
+          item.document_received = result.document_received;
+          if (campaignFilter.value === campaignId) await loadPatients();
+        } catch (error) {
+          alert(`Không cập nhật được trạng thái hồ sơ: ${error.message}`);
+        } finally {
+          handoverPending.delete(pendingKey);
+        }
+      };
+      let focusPatientId = Number(
+        new URLSearchParams(location.search).get("FocusPatientId"),
+      ) || null;
       const esc = (value) =>
         String(value ?? "").replace(
           /[&<>'"]/g,
@@ -474,25 +608,56 @@
           );
         return data;
       }
+      const companyDisplay = (item) => `${item.name} — MST: ${item.mst}`;
+      function renderCompanySuggestions(keyword = "") {
+        const normalized = keyword.trim().toLocaleLowerCase("vi");
+        const matches = companies
+          .filter(
+            (item) =>
+              item.mst &&
+              (!normalized ||
+                `${item.name} ${item.mst}`
+                  .toLocaleLowerCase("vi")
+                  .includes(normalized)),
+          )
+          .slice(0, 100);
+        companyOptions.innerHTML = matches
+          .map((item) => `<option value="${esc(companyDisplay(item))}"></option>`)
+          .join("");
+      }
+      function companyFromSearchText() {
+        const text = companySearch.value.trim().toLocaleLowerCase("vi");
+        return companies.find(
+          (item) =>
+            item.mst &&
+            (item.mst.toLocaleLowerCase("vi") === text ||
+              item.name.toLocaleLowerCase("vi") === text ||
+              companyDisplay(item).toLocaleLowerCase("vi") === text),
+        );
+      }
+      async function applyCompanySearch() {
+        const company = companyFromSearchText();
+        if (!company) return;
+        companySearch.value = companyDisplay(company);
+        if (companyFilter.value === company.mst) return;
+        companyFilter.value = company.mst;
+        companyFilter.dispatchEvent(new Event("change"));
+      }
       async function loadCompanies() {
         try {
           companies = await get("/companies?limit=500");
-          companyFilter.innerHTML =
-            '<option value="">Tất cả đơn vị</option>' +
-            companies
-              .filter((item) => item.mst)
-              .map(
-                (item) =>
-                  `<option value="${esc(item.mst)}">${esc(item.name)} — MST: ${esc(item.mst)}</option>`,
-              )
-              .join("");
+          renderCompanySuggestions();
           const mst = new URLSearchParams(location.search).get("MST");
-          if (mst && companies.some((item) => item.mst === mst))
+          if (mst && companies.some((item) => item.mst === mst)) {
             companyFilter.value = mst;
+            companySearch.value = companyDisplay(
+              companies.find((item) => item.mst === mst),
+            );
+          }
           updatePageHeading();
         } catch (error) {
-          companyFilter.innerHTML =
-            '<option value="">Không tải được đơn vị</option>';
+          companySearch.disabled = true;
+          companySearch.placeholder = "Không tải được đơn vị";
           status.textContent = error.message;
         }
       }
@@ -620,6 +785,7 @@
           link.click();
           link.remove();
           setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+          return response;
         } catch (error) {
           alert(`Không thể export: ${error.message}`);
         } finally {
@@ -638,6 +804,16 @@
         }
         const query = new URLSearchParams({ mst, campaign_id: campaignId });
         return downloadExport(`${API}/patients/export.xlsx?${query}`);
+      }
+      function exportResultsExcel() {
+        const mst = companyFilter.value;
+        const campaignId = campaignFilter.value;
+        if (!mst || !campaignId) {
+          alert("Hãy chọn đơn vị và đợt khám trước khi xuất Excel kết quả.");
+          return;
+        }
+        const query = new URLSearchParams({ mst, campaign_id: campaignId });
+        return downloadExport(`${API}/patients/export-results.xlsx?${query}`);
       }
       function exportImportTemplate() {
         const mst = companyFilter.value;
@@ -661,17 +837,40 @@
           `${API}/exam-campaigns/${encodeURIComponent(campaignId)}/word-a4-all?${query}`,
         );
       }
-      function exportCampaignWord() {
+      function exportCampaignA4Results() {
+        const mst = companyFilter.value;
+        const campaignId = campaignFilter.value;
+        if (!mst || !campaignId) {
+          alert("Hãy chọn đơn vị và đợt khám trước khi xuất phiếu A4 kết quả.");
+          return;
+        }
+        const query = new URLSearchParams({ mst });
+        return downloadExport(
+          `${API}/exam-campaigns/${encodeURIComponent(campaignId)}/word-a4-results-all?${query}`,
+        );
+      }
+      async function exportCampaignWord() {
         const mst = companyFilter.value;
         const campaignId = campaignFilter.value;
         if (!mst || !campaignId) {
           alert("Hãy chọn đơn vị và đợt khám trước khi xuất file Word.");
           return;
         }
-        const query = new URLSearchParams({ mst });
-        return downloadExport(
-          `${API}/exam-campaigns/${encodeURIComponent(campaignId)}/word-all?${query}`,
-        );
+        let currentPart = 1;
+        let totalParts = 1;
+        do {
+          const query = new URLSearchParams({
+            mst,
+            part: String(currentPart),
+            page_size: "500",
+          });
+          const response = await downloadExport(
+            `${API}/exam-campaigns/${encodeURIComponent(campaignId)}/word-all?${query}`,
+          );
+          if (!response) return;
+          totalParts = Number(response.headers.get("x-ksk-total-parts")) || 1;
+          currentPart += 1;
+        } while (currentPart <= totalParts);
       }
       function exportCampaignWordWithPhoto() {
         const mst = companyFilter.value;
@@ -685,14 +884,26 @@
           `${API}/exam-campaigns/${encodeURIComponent(campaignId)}/word-photo-all?${query}`,
         );
       }
+      function printPaymentQrA5(patientId = null) {
+        const mst = companyFilter.value;
+        const campaignId = campaignFilter.value;
+        if (!mst || !campaignId) {
+          alert("Hãy chọn đơn vị và đợt khám trước khi tạo QR thanh toán.");
+          return;
+        }
+        const query = new URLSearchParams({ mst, campaign_id: campaignId });
+        if (patientId) query.set("patient_id", String(patientId));
+        window.open(`paymentQr.html?${query}`, "_blank", "noopener");
+      }
       async function loadPatients(forceRefresh = false) {
         const q = document.getElementById("search").value.trim();
+        const examDate = examDateFilter.value;
         if (!companyFilter.value) {
           status.textContent = "Vui lòng chọn đơn vị.";
           patientCount.textContent = "";
           paginationInfo.textContent = "";
           body.innerHTML =
-            '<tr><td colspan="11" class="text-center text-secondary py-4">Hãy chọn đơn vị và đợt khám trước khi lọc.</td></tr>';
+            '<tr><td colspan="10" class="text-center text-secondary py-4">Hãy chọn đơn vị và đợt khám trước khi lọc.</td></tr>';
           return;
         }
         if (!campaignFilter.value) {
@@ -700,13 +911,14 @@
           patientCount.textContent = "";
           paginationInfo.textContent = "";
           body.innerHTML =
-            '<tr><td colspan="11" class="text-center text-secondary py-4">Hãy chọn đơn vị và đợt khám trước khi lọc.</td></tr>';
+            '<tr><td colspan="10" class="text-center text-secondary py-4">Hãy chọn đơn vị và đợt khám trước khi lọc.</td></tr>';
           return;
         }
         const cacheKey = JSON.stringify([
           q,
           companyFilter.value,
           campaignFilter.value,
+          examDate,
         ]);
         status.textContent = "Đang tải dữ liệu…";
         patientCount.textContent = "";
@@ -719,6 +931,7 @@
               if (q) url.searchParams.set("q", q);
               url.searchParams.set("mst", companyFilter.value);
               url.searchParams.set("campaign_id", campaignFilter.value);
+              if (examDate) url.searchParams.set("exam_date", examDate);
               return get(`${url.pathname.replace("/api/v1", "")}${url.search}`);
             };
             const firstPage = await fetchPage(1);
@@ -757,7 +970,39 @@
             });
             patientRowsCacheKey = cacheKey;
           }
-          const total = patientRowsCache.length;
+          // Returning from a record must reveal that record even when this
+          // browser previously had a status filter selected.
+          if (focusPatientId) {
+            completionFilter.value = "all";
+            linkageFilter.value = "all";
+            issuedFilter.value = receivedFilter.value = "all";
+          }
+          const rowsByCompletion = patientRowsCache.filter((item) => {
+            const completed = item.exam_status === "Completed";
+            return (
+              completionFilter.value === "all" ||
+              (completionFilter.value === "completed" && completed) ||
+              (completionFilter.value === "incomplete" && !completed)
+            );
+          });
+          const rowsByFilters = rowsByCompletion.filter((item) => {
+            const linked = item.lien_thong_status === "Linked";
+            return (
+              (issuedFilter.value === "all" || (issuedFilter.value === "yes") === !!item.document_issued) &&
+              (receivedFilter.value === "all" || (receivedFilter.value === "yes") === !!item.document_received) &&
+              (linkageFilter.value === "all" ||
+              (linkageFilter.value === "linked" && linked) ||
+              (linkageFilter.value === "unlinked" && !linked))
+            );
+          });
+          if (focusPatientId) {
+            const focusIndex = rowsByFilters.findIndex(
+              (item) => Number(item.patient_id) === focusPatientId,
+            );
+            if (focusIndex >= 0)
+              currentPage = Math.floor(focusIndex / pageSize) + 1;
+          }
+          const total = rowsByFilters.length;
           const totalPages = Math.max(1, Math.ceil(total / pageSize));
           if (currentPage > totalPages) {
             currentPage = totalPages;
@@ -765,7 +1010,7 @@
           }
           const firstRow = total ? (currentPage - 1) * pageSize + 1 : 0;
           const lastRow = Math.min(currentPage * pageSize, total);
-          const rows = patientRowsCache.slice(firstRow - 1, lastRow);
+          const rows = rowsByFilters.slice(firstRow - 1, lastRow);
           status.textContent = "";
           patientCount.textContent = `Tổng cộng ${total} bệnh nhân.`;
           paginationInfo.textContent = total
@@ -793,10 +1038,48 @@
                   const link = item.patient_id
                     ? `<a class="link-success text-decoration-none" href="ksk-tu-du-18.html?${query}" title="Mở và chỉnh sửa hồ sơ">${esc(displayName)}</a>`
                     : esc(displayName);
-                  return `<tr><td>${firstRow + index}</td><td class="fw-semibold">${link}</td><td>${item.gender === 1 ? "Nam" : item.gender === 2 ? "Nữ" : ""}</td><td>${date(item.date_of_birth)}</td><td>${esc(item.identity_number)}</td><td>${esc(item.phone)}</td><td>${esc([item.address_detail, item.ward, item.province].filter(Boolean).join(", "))}</td><td>${date(item.exam_date)}</td><td>${esc(item.shs)}</td><td class="text-nowrap"><button class="btn btn-sm btn-outline-primary" type="button" onclick="printBarcode(${item.patient_id}, '${esc(displayName).replace(/'/g, "&#039;")}')"><i class="bi bi-upc-scan"></i>Barcode</button> <button class="btn btn-sm btn-outline-danger" type="button" onclick="removePatient(${item.patient_id})">Xóa</button></td></tr>`;
+                  const completed = item.exam_status === "Completed";
+                  const completionIcon = completed
+                    ? '<span class="completion-icon text-success" title="Đã hoàn thành" aria-label="Đã hoàn thành"><i class="bi bi-check-circle-fill"></i><span class="visually-hidden">Đã hoàn thành</span></span>'
+                    : '<span class="completion-icon text-warning" title="Chưa hoàn thành" aria-label="Chưa hoàn thành"><i class="bi bi-clock-fill"></i><span class="visually-hidden">Chưa hoàn thành</span></span>';
+                  const linked = item.lien_thong_status === "Linked";
+                  const linkageIcon = linked
+                    ? '<span class="completion-icon text-primary ms-1" title="Đã đẩy liên thông thành công" aria-label="Đã đẩy liên thông thành công"><i class="bi bi-cloud-check-fill"></i><span class="visually-hidden">Đã đẩy liên thông thành công</span></span>'
+                    : '<span class="completion-icon text-secondary ms-1" title="Chưa đẩy liên thông" aria-label="Chưa đẩy liên thông"><i class="bi bi-cloud-arrow-up"></i><span class="visually-hidden">Chưa đẩy liên thông</span></span>';
+                  const handoverButton = (field, label, icon) => {
+                    const done = !!item[field];
+                    const description = `${done ? "Đã" : "Chưa"} ${label} hồ sơ`;
+                    const action = done ? `Bấm để hủy đánh dấu ${label}` : `Bấm để đánh dấu đã ${label}`;
+                    return `<button type="button" class="btn btn-sm p-1 ${done ? 'text-success' : 'text-secondary'}" title="${description} — ${action}" aria-label="${description}. ${action}" aria-pressed="${done}" onclick="toggleHandover(${Number(item.patient_id)}, '${field}')"><i class="bi ${icon}"></i></button>`;
+                  };
+                  const handoverIcons = handoverButton('document_issued', 'phát', 'bi-box-arrow-up-right') + handoverButton('document_received', 'thu', 'bi-box-arrow-in-down');
+                  const rowClasses = [
+                    completed ? "row-completed" : "row-incomplete",
+                    Number(item.patient_id) === focusPatientId
+                      ? "row-return-focus"
+                      : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ");
+                  return `<tr class="${rowClasses}" data-patient-id="${item.patient_id}" tabindex="-1"><td>${firstRow + index}</td><td class="fw-semibold">${link}</td><td>${item.gender === 1 ? "Nam" : item.gender === 2 ? "Nữ" : ""}</td><td>${date(item.date_of_birth)}</td><td>${esc(item.identity_number)}</td><td>${esc(item.phone)}</td><td>${esc([item.address_detail, item.ward, item.province].filter(Boolean).join(", "))}</td><td>${date(item.exam_date)}</td><td>${esc(item.shs)}</td><td class="text-nowrap">${completionIcon}${handoverIcons}${linkageIcon} <button class="btn btn-sm btn-outline-primary" type="button" title="Tạo QR thanh toán" onclick="printPaymentQrA5(${item.patient_id})"><i class="bi bi-qr-code"></i></button> <button class="btn btn-sm btn-outline-danger" type="button" onclick="removePatient(${item.patient_id})">Xóa</button></td></tr>`;
                 })
                 .join("")
-            : '<tr><td colspan="11" class="text-center text-secondary py-4">Chưa có dữ liệu phù hợp.</td></tr>';
+            : '<tr><td colspan="10" class="text-center text-secondary py-4">Chưa có dữ liệu phù hợp.</td></tr>';
+          if (focusPatientId) {
+            const targetRow = body.querySelector(
+              `[data-patient-id="${focusPatientId}"]`,
+            );
+            if (targetRow) {
+              window.setTimeout(() => {
+                targetRow.scrollIntoView({ behavior: "smooth", block: "center" });
+                targetRow.focus({ preventScroll: true });
+              }, 180);
+              const url = new URL(location.href);
+              url.searchParams.delete("FocusPatientId");
+              history.replaceState(null, "", `${url.pathname}${url.search}`);
+              focusPatientId = null;
+            }
+          }
         } catch (error) {
           paginationInfo.textContent = "";
           patientCount.textContent = "";
@@ -958,11 +1241,14 @@
       deleteCampaignButton.addEventListener("click", removeCampaignPatients);
       exportButton.addEventListener("click", () => {
         if (exportFormat.value === "excel") exportExcel();
+        else if (exportFormat.value === "excel-results") exportResultsExcel();
         else if (exportFormat.value === "template") exportImportTemplate();
         else if (exportFormat.value === "word-all") exportCampaignWord();
         else if (exportFormat.value === "word-photo-all")
           exportCampaignWordWithPhoto();
+        else if (exportFormat.value === "payment-qr-a5") printPaymentQrA5();
         else if (exportFormat.value === "a4-all") exportCampaignA4();
+        else if (exportFormat.value === "a4-results-all") exportCampaignA4Results();
       });
       importExamResultsButton.addEventListener("click", () => {
         if (!companyFilter.value || !campaignFilter.value) {
@@ -1001,7 +1287,15 @@
               body: file,
             },
           );
-          const result = await response.json().catch(() => ({}));
+          const responseText = await response.text();
+          let result = {};
+          if (responseText) {
+            try {
+              result = JSON.parse(responseText);
+            } catch {
+              result = { detail: responseText };
+            }
+          }
           if (!response.ok) {
             const detail =
               typeof result.detail === "string"
@@ -1045,6 +1339,21 @@
           loadPatients(true);
         }
       });
+      completionFilter.addEventListener("change", () => {
+        currentPage = 1;
+        loadPatients();
+      });
+      for (const filter of [issuedFilter, receivedFilter]) filter.addEventListener("change", () => { currentPage = 1; loadPatients(); });
+      linkageFilter.addEventListener("change", () => {
+        currentPage = 1;
+        loadPatients();
+      });
+      companySearch.addEventListener("input", () => {
+        renderCompanySuggestions(companySearch.value);
+        const company = companyFromSearchText();
+        if (company) applyCompanySearch();
+      });
+      companySearch.addEventListener("change", applyCompanySearch);
       companyFilter.addEventListener("change", async () => {
         updatePageHeading();
         await loadCampaigns();

@@ -101,14 +101,15 @@
           <div class="alert alert-warning py-2 small mb-3">
             Khi xác nhận nhập, danh sách và dữ liệu khám hiện có của đợt đã chọn sẽ được thay thế bằng file mới. Hồ sơ gốc và dữ liệu ở đợt khám khác được giữ lại. Nếu file có lỗi, dữ liệu cũ sẽ không bị thay đổi.
           </div>
-          <div class="row g-3"><div class="col-md-8"><label for="company-select" class="form-label required">Đơn vị</label><select id="company-select" class="form-select"><option value="">-- Chọn đơn vị --</option></select></div><div class="col-md-4"><label for="company-mst" class="form-label">Mã số thuế</label><input id="company-mst" class="form-control" readonly></div></div>
+          <div class="row g-3"><div class="col-md-8 position-relative"><label for="company-search" class="form-label required">Đơn vị</label><input id="company-search" class="form-control" type="text" autocomplete="off" placeholder="Tìm tên hoặc mã số thuế đơn vị" role="combobox" aria-autocomplete="list" aria-controls="company-results" aria-expanded="false"><div id="company-results" class="list-group position-absolute shadow d-none" role="listbox" style="z-index:1050;left:12px;right:12px;max-height:260px;overflow:auto"></div><input id="company-select" type="hidden"></div><div class="col-md-4"><label for="company-mst" class="form-label">Mã số thuế</label><input id="company-mst" class="form-control" readonly></div></div>
           <div id="company-help" class="small text-secondary mt-2"></div>
           <hr class="my-4">
           <div class="row g-3 align-items-end">
             <div class="col-md-8">
               <label for="campaign-select" class="form-label required">Đợt khám</label>
+              <div class="form-text mt-0 mb-2">Mỗi đợt khám thuộc một đơn vị; dữ liệu nhập sẽ được gán theo cặp đơn vị – đợt khám.</div>
               <select id="campaign-select" class="form-select" disabled><option value="">-- Chọn đơn vị trước --</option></select>
-              <div id="campaign-help" class="form-text">Mỗi đợt khám thuộc một đơn vị; dữ liệu nhập sẽ được gán theo cặp đơn vị – đợt khám.</div>
+              <div id="campaign-help" class="form-text"></div>
             </div>
             <div class="col-md-4">
               <a id="campaign-manage" class="btn btn-outline-success w-100" href="listCampaign.html" target="_blank">Quản lý đợt khám</a>
@@ -123,6 +124,7 @@
             Hệ thống tự nhận diện theo tên cột. Hãy điều chỉnh nếu cần; Họ và
             tên là trường bắt buộc.
           </p>
+          <div id="mapping-warning" class="alert alert-warning py-2 small d-none mb-3"></div>
           <div id="mapping-fields" class="row g-3"></div>
         </div>
       </section>
@@ -150,23 +152,9 @@
     </main>
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <script>
-      const savedApiBaseUrl = localStorage.getItem("ksk_api_base_url");
-      let useSavedApiBaseUrl = Boolean(savedApiBaseUrl);
-      if (savedApiBaseUrl) {
-        try {
-          const savedApiUrl = new URL(savedApiBaseUrl, location.href);
-          const savedHostIsLocal = ["localhost", "127.0.0.1", "::1"].includes(savedApiUrl.hostname);
-          const pageHostIsLocal = ["localhost", "127.0.0.1", "::1"].includes(location.hostname);
-          if ((savedHostIsLocal && !pageHostIsLocal) || (location.protocol === "https:" && savedApiUrl.protocol !== "https:")) {
-            useSavedApiBaseUrl = false;
-          }
-        } catch {
-          useSavedApiBaseUrl = false;
-        }
-      }
-      const API_BASE_URL = useSavedApiBaseUrl
-        ? savedApiBaseUrl.replace(/\/$/, "")
-        : `${location.origin}/api/v1`;
+      // Keep API requests on the same public origin when this page is served
+      // through Cloudflare; never reuse a visitor-specific localhost setting.
+      const API_BASE_URL = `${location.origin}/api/v1`;
       const fields = [
         ["shs", "SHS", false, ["shs", "so ho so", "so hs"]],
         [
@@ -226,10 +214,12 @@
       ];
       let workbook,
         rawRows = [],
+        rawValueRows = [],
         headers = [],
         mapping = {};
       let companies = [];
       let campaigns = [];
+      let campaignRequestId = 0;
       const el = (id) => document.getElementById(id);
       const normalize = (value) =>
         String(value ?? "")
@@ -243,13 +233,51 @@
         el("alert-area").innerHTML =
           `<div class="alert alert-${type} alert-dismissible fade show shadow-sm"><span>${message}</span><button class="btn-close" type="button" data-bs-dismiss="alert"></button></div>`;
       }
+      function escapeHtml(value) {
+        return String(value ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#039;");
+      }
+      function importErrorHtml(detail, status) {
+        if (typeof detail === "string") return escapeHtml(detail);
+
+        const message = escapeHtml(detail?.message || `Lỗi API (${status})`);
+        const issues = Array.isArray(detail?.issues) ? detail.issues : [];
+        if (issues.length) {
+          const shown = issues.slice(0, 20).map((issue) =>
+            `<li>Dòng ${escapeHtml(issue.row_number)}: ${escapeHtml(issue.message)}</li>`,
+          ).join("");
+          const remaining = Math.max(0, Number(detail.failed || issues.length) - issues.length);
+          return `${message}<div class="mt-2 small"><strong>Chi tiết lỗi:</strong><ul class="mb-0 ps-3">${shown}</ul>${remaining ? `<div>... và ${remaining} dòng lỗi khác.</div>` : ""}</div>`;
+        }
+
+        // Lỗi kiểm tra dữ liệu từ FastAPI/Pydantic (trước khi gọi hàm import).
+        if (Array.isArray(detail)) {
+          const shown = detail.slice(0, 20).map((issue) => {
+            const location = Array.isArray(issue.loc) ? issue.loc.slice(1).join(" / ") : "";
+            return `<li>${escapeHtml(location || "Dữ liệu")}: ${escapeHtml(issue.msg || "Không hợp lệ")}</li>`;
+          }).join("");
+          return `<strong>Dữ liệu gửi lên không hợp lệ.</strong><ul class="mb-0 mt-2 small ps-3">${shown}</ul>`;
+        }
+        return message;
+      }
       function findHeaderRow(rows) {
+        const matchesHeader = (cell, aliases) => {
+          const header = normalize(cell);
+          return aliases.some(
+            (alias) => header === alias || header.startsWith(`${alias} `),
+          );
+        };
+        // A data cell can contain text such as “Họ tên - ...; SĐT - ...”.
+        // Treat a row as a header only when it contains at least two separate
+        // recognised column labels, not merely a phrase found in patient data.
         const index = rows.findIndex((row) =>
-          row.some((cell) =>
-            ["ho ten", "ten hoc sinh", "full name"].some((alias) =>
-              normalize(cell).includes(alias),
-            ),
-          ),
+          fields.filter(([, , , aliases]) =>
+            row.some((cell) => matchesHeader(cell, aliases)),
+          ).length >= 2,
         );
         return index >= 0 ? index : 0;
       }
@@ -260,29 +288,43 @@
           defval: "",
           raw: false,
         });
+        // Keep native values separately.  `raw: false` formats dates using the
+        // workbook's display format (for example mm-dd-yy), which must not be
+        // used to determine the actual day and month sent to the API.
+        rawValueRows = XLSX.utils.sheet_to_json(sheet, {
+          header: 1,
+          defval: "",
+          raw: true,
+        });
         const found = findHeaderRow(rawRows);
         el("header-row").value = found + 1;
         buildPreview();
         loadCompanies();
       }
       async function loadCompanies() {
-        const select = el("company-select");
-        select.innerHTML = '<option value="">Đang tải danh sách đơn vị…</option>';
+        const search = el("company-search");
+        search.placeholder = "Đang tải danh sách đơn vị…";
+        search.value = "";
+        el("company-select").value = "";
+        el("company-mst").value = "";
+        loadCampaigns("");
         try {
           const response = await fetch(`${API_BASE_URL}/companies?limit=500`);
           const data = await response.json().catch(() => ({}));
           if (!response.ok) throw new Error(data.detail || `Lỗi API (${response.status})`);
           if (!Array.isArray(data)) throw new Error("API did not return a company list.");
           companies = data;
-          select.innerHTML = '<option value="">-- Chọn đơn vị --</option>' + data.map(company => `<option value="${company.company_id}">${company.name}${company.mst ? ` — MST: ${company.mst}` : ''}</option>`).join('');
+          search.placeholder = "Tìm tên hoặc mã số thuế đơn vị";
           el("company-help").innerHTML = data.length ? `Đã tải ${data.length} đơn vị. <a href="editCompany.html" target="_blank">Thêm đơn vị mới</a>` : 'Chưa có đơn vị. <a href="editCompany.html" target="_blank">Thêm đơn vị mới</a>, sau đó chọn lại tệp Excel.';
         } catch (error) {
-          select.innerHTML = '<option value="">Không tải được danh sách đơn vị</option>';
+          companies = [];
+          search.placeholder = "Không tải được danh sách đơn vị";
           el("company-help").textContent = `Lỗi: ${error.message}`;
         }
         el("company-card").classList.remove("d-none");
       }
       async function loadCampaigns(companyId) {
+        const requestId = ++campaignRequestId;
         const select = el("campaign-select");
         campaigns = [];
         select.disabled = true;
@@ -296,6 +338,7 @@
         try {
           const response = await fetch(`${API_BASE_URL}/exam-campaigns?company_id=${encodeURIComponent(companyId)}&active_only=true`);
           const data = await response.json();
+          if (requestId !== campaignRequestId) return;
           if (!response.ok) throw new Error(data.detail || `Lỗi API (${response.status})`);
           campaigns = data;
           select.innerHTML = '<option value="">-- Chọn đợt khám --</option>' + data.map(campaign => {
@@ -304,9 +347,10 @@
           }).join("");
           select.disabled = false;
           el("campaign-help").textContent = data.length
-            ? `Đã tải ${data.length} đợt khám đang sử dụng cho đơn vị này.`
+            ? ""
             : "Đơn vị này chưa có đợt khám. Hãy bấm Quản lý đợt khám để tạo mới.";
         } catch (error) {
+          if (requestId !== campaignRequestId) return;
           select.innerHTML = '<option value="">Không tải được đợt khám</option>';
           el("campaign-help").textContent = `Lỗi: ${error.message}`;
         }
@@ -324,12 +368,14 @@
           .filter((row) => row.some((cell) => String(cell).trim()));
         mapping = Object.fromEntries(
           fields.map(([key, , , aliases]) => {
-            const exactMatch = headers.findIndex((header) =>
-              aliases.some((alias) => normalize(header) === alias),
-            );
-            const match = exactMatch >= 0 ? exactMatch : headers.findIndex((header) =>
-              aliases.some((alias) => normalize(header).includes(alias)),
-            );
+            const match = headers.findIndex((header) => {
+              const normalizedHeader = normalize(header);
+              return aliases.some(
+                (alias) =>
+                  normalizedHeader === alias ||
+                  normalizedHeader.startsWith(`${alias} `),
+              );
+            });
             return [key, match >= 0 ? String(match) : ""];
           }),
         );
@@ -339,6 +385,14 @@
         el("preview-card").classList.remove("d-none");
       }
       function renderMapping() {
+        const mappedCount = fields.filter(([key]) => mapping[key] !== "").length;
+        const warning = el("mapping-warning");
+        if (mappedCount < 2) {
+          warning.textContent = "Không nhận diện được hàng tiêu đề cột. Tệp đang chọn có thể là dữ liệu gộp trong một ô; hãy chọn đúng sheet/dòng tiêu đề hoặc dùng mẫu Excel có các cột riêng biệt.";
+          warning.classList.remove("d-none");
+        } else {
+          warning.classList.add("d-none");
+        }
         el("mapping-fields").innerHTML = fields
           .map(
             ([key, label, required]) =>
@@ -372,8 +426,18 @@
       }
       function isoDate(value) {
         if (value === null || value === undefined || value === "") return null;
-        if (value instanceof Date && !Number.isNaN(value))
-          return value.toISOString().slice(0, 10);
+        if (value instanceof Date && !Number.isNaN(value.getTime())) {
+          const year = value.getFullYear();
+          const month = String(value.getMonth() + 1).padStart(2, "0");
+          const day = String(value.getDate()).padStart(2, "0");
+          return `${year}-${month}-${day}`;
+        }
+        // Excel serial date; usually SheetJS gives a Date when cellDates is
+        // enabled, but support a numeric serial as a safe fallback.
+        if (typeof value === "number" && Number.isFinite(value)) {
+          const excelDate = new Date(Date.UTC(1899, 11, 30) + Math.round(value * 86400000));
+          return `${excelDate.getUTCFullYear()}-${String(excelDate.getUTCMonth() + 1).padStart(2, "0")}-${String(excelDate.getUTCDate()).padStart(2, "0")}`;
+        }
         const text = String(value).trim();
         const dmy = text.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{2,4})$/);
         if (dmy) {
@@ -382,12 +446,22 @@
         }
         return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : null;
       }
+      function normalizePhone(value) {
+        const text = String(value ?? "").trim();
+        if (!text) return null;
+        // Excel files frequently contain phone numbers with spaces, dots,
+        // dashes or parentheses.  They do not change the phone number and
+        // should not consume the database's 20-character limit.
+        const compact = text.replace(/[\s.()\-]/g, "");
+        return /^\+?\d+$/.test(compact) ? compact : text;
+      }
       function makePatients() {
         const start = Math.max(0, Number(el("header-row").value || 1));
         return rawRows
           .slice(start)
-          .filter((row) => row.some((cell) => String(cell).trim()))
-          .map((row) => {
+          .map((row, index) => ({ row, rawRow: rawValueRows[start + index] || [] }))
+          .filter(({ row }) => row.some((cell) => String(cell).trim()))
+          .map(({ row, rawRow }) => {
             const item = {};
             fields.forEach(([key]) => {
               if (mapping[key] !== "")
@@ -403,8 +477,13 @@
                 : ["2", "nu", "female"].includes(normalize(item.gender))
                   ? 2
                   : null;
-            item.date_of_birth = isoDate(item.date_of_birth);
-            item.identity_issue_date = isoDate(item.identity_issue_date);
+            const nativeValue = (fieldKey) => {
+              const column = mapping[fieldKey];
+              return column === "" ? null : rawRow[Number(column)];
+            };
+            item.date_of_birth = isoDate(nativeValue("date_of_birth"));
+            item.identity_issue_date = isoDate(nativeValue("identity_issue_date"));
+            item.phone = normalizePhone(item.phone);
             return item;
           });
       }
@@ -428,10 +507,54 @@
       });
       el("sheet-name").addEventListener("change", loadSheet);
       el("header-row").addEventListener("change", buildPreview);
-      el("company-select").addEventListener("change", (event) => {
-        const company = companies.find(x => String(x.company_id) === event.target.value);
-        el("company-mst").value = company?.mst || "";
-        loadCampaigns(event.target.value);
+      function closeCompanyResults() {
+        el("company-results").classList.add("d-none");
+        el("company-search").setAttribute("aria-expanded", "false");
+      }
+      function showCompanyResults() {
+        const query = normalize(el("company-search").value);
+        const matches = companies.filter(company => normalize(`${company.name} ${company.mst || ""}`).includes(query));
+        const results = el("company-results");
+        results.replaceChildren();
+        for (const company of matches) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "list-group-item list-group-item-action";
+          button.setAttribute("role", "option");
+          button.textContent = `${company.name}${company.mst ? ` — MST: ${company.mst}` : ""}`;
+          button.addEventListener("click", () => {
+            el("company-search").value = button.textContent;
+            el("company-select").value = company.company_id;
+            el("company-mst").value = company.mst || "";
+            closeCompanyResults();
+            loadCampaigns(String(company.company_id));
+          });
+          results.append(button);
+        }
+        if (!matches.length) {
+          const message = document.createElement("div");
+          message.className = "list-group-item text-secondary";
+          message.textContent = "Không tìm thấy đơn vị.";
+          results.append(message);
+        }
+        results.classList.remove("d-none");
+        el("company-search").setAttribute("aria-expanded", "true");
+      }
+      el("company-search").addEventListener("focus", showCompanyResults);
+      el("company-search").addEventListener("input", () => {
+        if (el("company-select").value) {
+          el("company-select").value = "";
+          el("company-mst").value = "";
+          loadCampaigns("");
+        }
+        showCompanyResults();
+      });
+      el("company-search").addEventListener("keydown", event => {
+        if (event.key === "Escape") closeCompanyResults();
+        if (event.key === "ArrowDown") { event.preventDefault(); el("company-results").querySelector("button")?.focus(); }
+      });
+      document.addEventListener("click", event => {
+        if (!el("company-search").contains(event.target) && !el("company-results").contains(event.target)) closeCompanyResults();
       });
       el("import-button").addEventListener("click", async () => {
         if (!el("company-select").value) {
@@ -451,6 +574,20 @@
         if (invalid >= 0) {
           alertMessage(
             `Dòng dữ liệu ${invalid + 1} không có họ và tên.`,
+            "warning",
+          );
+          return;
+        }
+        const invalidPhones = patients
+          .map((item, index) => ({ item, rowNumber: index + 1 }))
+          .filter(({ item }) => item.phone && item.phone.length > 20);
+        if (invalidPhones.length) {
+          const shown = invalidPhones
+            .slice(0, 10)
+            .map(({ rowNumber, item }) => `dòng ${rowNumber} (${escapeHtml(item.phone)})`)
+            .join("; ");
+          alertMessage(
+            `Số điện thoại chỉ được tối đa 20 ký tự sau khi chuẩn hóa. Kiểm tra ${shown}${invalidPhones.length > 10 ? ` và ${invalidPhones.length - 10} dòng khác` : ""}.`,
             "warning",
           );
           return;
@@ -476,9 +613,9 @@
           });
           const result = await response.json();
           if (!response.ok) {
-            const detail = result.detail;
-            const message = typeof detail === "string" ? detail : detail?.message || `Lỗi API (${response.status})`;
-            throw new Error(message);
+            const error = new Error("Import thất bại");
+            error.importHtml = importErrorHtml(result.detail, response.status);
+            throw error;
           }
           const issueText = result.failed
             ? `<br><small>${result.failed} dòng không nhập được: ${result.issues
@@ -497,7 +634,8 @@
             setTimeout(() => { window.location.href = `list.html?MST=${encodeURIComponent(mst)}&CampaignId=${encodeURIComponent(campaignId)}`; }, 1500);
           }
         } catch (error) {
-          alertMessage(`Không thể nhập dữ liệu: ${error.message}`, "danger");
+          const detail = error.importHtml || escapeHtml(error.message);
+          alertMessage(`Không thể nhập dữ liệu: ${detail}`, "danger");
         } finally {
           button.disabled = false;
           button.textContent = "Nhập dữ liệu hành chính";

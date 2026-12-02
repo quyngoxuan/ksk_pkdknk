@@ -30,11 +30,28 @@
   </main>
   <script src="menu-loader.js"></script>
   <script>
-    const API = `${location.protocol === 'http:' ? location.origin : 'http://localhost:5500'}/api/v1`;
+    const API = `${location.origin}/api/v1`;
     const el = id => document.getElementById(id);
     const esc = value => String(value ?? '').replace(/[&<>'"]/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[char]);
     const date = value => value ? value.split('-').reverse().join('/') : '';
     let companiesById = new Map();
+    async function removeCampaign(campaignId, campaignName) {
+      if (!confirm(`Xóa đợt khám "${campaignName}"?\n\nChỉ có thể xóa khi đợt khám không còn hồ sơ.`)) return;
+      const button = document.querySelector(`[data-delete-campaign="${CSS.escape(String(campaignId))}"]`);
+      if (button) { button.disabled = true; button.textContent = 'Đang xóa…'; }
+      try {
+        const response = await fetch(`${API}/exam-campaigns/${encodeURIComponent(campaignId)}`, { method: 'DELETE' });
+        if (!response.ok) {
+          let detail = `Lỗi API (${response.status})`;
+          try { detail = (await response.json()).detail || detail; } catch (_) { /* Empty/non-JSON response. */ }
+          throw new Error(detail);
+        }
+        await loadCampaigns();
+      } catch (error) {
+        alert(`Không thể xóa đợt khám: ${error.message}`);
+        if (button) { button.disabled = false; button.textContent = 'Xóa'; }
+      }
+    }
     async function get(path) { const response = await fetch(`${API}${path}`); const data = await response.json(); if (!response.ok) throw new Error(data.detail || `Lỗi API (${response.status})`); return data; }
     async function loadCompanies() {
       const select = el('company-filter');
@@ -69,11 +86,27 @@
           link.textContent = item.campaign_name ?? '';
           link.className = 'text-decoration-none';
           cell.replaceChildren(link);
+          const actionCell = el('rows').rows[index]?.cells[6];
+          const patientCount = patientCounts.get(String(item.campaign_id)) ?? 0;
+          if (!actionCell) return;
+          const deleteButton = document.createElement('button');
+          deleteButton.type = 'button';
+          deleteButton.className = 'btn btn-sm btn-outline-danger ms-1';
+          deleteButton.textContent = 'Xóa';
+          deleteButton.dataset.deleteCampaign = item.campaign_id;
+          deleteButton.dataset.campaignName = item.campaign_name ?? '';
+          deleteButton.title = patientCount === 0 ? 'Xóa đợt khám trống' : 'Cần xóa hết hồ sơ của đợt khám trước';
+          deleteButton.disabled = patientCount !== 0;
+          actionCell.append(' ', deleteButton);
         });
       } catch (error) { el('status').innerHTML = `<span class="text-danger">${esc(error.message)}</span>`; }
     }
     el('company-filter').addEventListener('change', loadCampaigns);
     el('refresh').addEventListener('click', loadCampaigns);
+    el('rows').addEventListener('click', event => {
+      const button = event.target.closest('[data-delete-campaign]');
+      if (button && !button.disabled) removeCampaign(button.dataset.deleteCampaign, button.dataset.campaignName || '');
+    });
     (async () => { await loadCompanies(); await loadCampaigns(); })();
   </script>
 </body>

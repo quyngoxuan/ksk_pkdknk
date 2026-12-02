@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Nhóm nội dung khám - Xét nghiệm</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+  <link href="menu.css" rel="stylesheet">
+  <style>body{background:#f4f7f6}.shell{max-width:1350px}.hero{background:linear-gradient(135deg,#064b33,#158154);color:#fff}.card{border:0;box-shadow:0 .2rem 1.2rem rgba(18,65,45,.08)}.table-wrap{max-height:650px;overflow:auto}th{white-space:nowrap}.tree-code,.tree-name{color:#245a95}.tree-root{font-weight:600}.tree-depth-1{padding-left:1.65rem!important}.tree-depth-2{padding-left:3rem!important}.tree-toggle{border:0;background:transparent;color:#245a95;padding:0 .3rem 0 0;font-size:1rem;line-height:1;cursor:pointer}</style>
+</head>
+<body>
+  <div data-app-menu="healthcare-content"></div>
+  <header class="hero py-4 mb-4"><div class="container shell"><div class="small opacity-75">Quản trị danh mục</div><h1 class="h3 mb-0">Nhóm nội dung khám - Xét nghiệm</h1></div></header>
+  <main class="container shell pb-5">
+    <section class="card mb-4"><div class="card-body p-md-4">
+      <form id="content-form" class="row g-3">
+        <input id="content-id" type="hidden">
+        <div class="col-md-2"><label class="form-label">Mã nhóm <span class="text-danger">*</span></label><input id="code" class="form-control" maxlength="50" required></div>
+        <div class="col-md-4"><label class="form-label">Tên nhóm <span class="text-danger">*</span></label><input id="name" class="form-control" maxlength="300" required></div>
+        <div class="col-md-3"><label class="form-label">Nhóm cha</label><select id="parent-id" class="form-select"><option value="">-- Không có (nhóm gốc) --</option></select></div>
+        <div class="col-md-1"><label class="form-label">Thứ tự</label><input id="sort-order" class="form-control" type="number" value="0"></div>
+        <div class="col-md-2 d-flex align-items-end gap-3 pb-2"><div class="form-check"><input id="is-active" class="form-check-input" type="checkbox" checked><label class="form-check-label" for="is-active">Đang dùng</label></div><div class="form-check"><input id="is-deleted" class="form-check-input" type="checkbox"><label class="form-check-label" for="is-deleted">Ngừng</label></div></div>
+        <div class="col-md-6"><label class="form-label">Ghi chú</label><input id="note" class="form-control" maxlength="1000"></div>
+        <div class="col-12"><button class="btn btn-success" type="submit"><i class="bi bi-save"></i> Lưu nhóm</button> <button id="reset" class="btn btn-outline-secondary" type="button">Tạo mới</button></div>
+      </form>
+    </div></section>
+    <section class="card"><div class="card-body p-md-4">
+      <div class="d-flex flex-wrap gap-2 mb-3"><input id="search" class="form-control" style="width:310px" placeholder="Tìm mã hoặc tên nhóm"><button id="search-button" class="btn btn-success">Lọc</button><button id="reload-button" class="btn btn-outline-secondary">Tải lại</button><div id="status" class="small text-secondary align-self-center"></div></div>
+      <div class="table-wrap border rounded"><table class="table table-hover align-middle mb-0"><thead class="table-success sticky-top"><tr><th>Mã</th><th>Tên nhóm</th><th>Nhóm cha</th><th>Liên kết</th><th>Trạng thái</th><th>Ghi chú</th><th></th></tr></thead><tbody id="content-groups"></tbody></table></div>
+    </div></section>
+  </main>
+  <script>
+  const API=`${location.origin}/api/v1`,el=id=>document.getElementById(id),esc=v=>String(v??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#039;','"':'&quot;'}[c]));
+  let rows=[],collapsedGroupIds=new Set(),collapseStateInitialized=false;
+  const valueOrNull=id=>el(id).value.trim()||null, numberOrNull=id=>{const v=el(id).value.trim();return v?Number(v):null};
+  function reset(){el('content-form').reset();el('content-id').value='';el('sort-order').value=0;el('is-active').checked=true;el('is-deleted').checked=false;el('parent-id').value=''}
+  function renderParents(){const current=el('content-id').value;el('parent-id').innerHTML='<option value="">-- Không có (nhóm gốc) --</option>'+rows.filter(x=>String(x.content_group_id)!==current&&!x.is_deleted).map(x=>`<option value="${x.content_group_id}">${esc(x.code)} — ${esc(x.name)}</option>`).join('')}
+  function treeRows(items,expandAll=false){const byId=new Map(items.map(x=>[x.content_group_id,x])),byParent=new Map();items.forEach(x=>{const key=x.parent_id||0;byParent.set(key,[...(byParent.get(key)||[]),x])});const sort=list=>list.sort((a,b)=>(a.sort_order-b.sort_order)||a.name.localeCompare(b.name,'vi'));const result=[];const visit=(parentId,depth)=>sort(byParent.get(parentId)||[]).forEach(item=>{const hasChildren=(byParent.get(item.content_group_id)||[]).length>0;result.push({item,depth,hasChildren});if(hasChildren&&(expandAll||!collapsedGroupIds.has(item.content_group_id)))visit(item.content_group_id,depth+1)});sort(items.filter(x=>!x.parent_id||!byId.has(x.parent_id))).forEach(x=>{const hasChildren=(byParent.get(x.content_group_id)||[]).length>0;result.push({item:x,depth:0,hasChildren});if(hasChildren&&(expandAll||!collapsedGroupIds.has(x.content_group_id)))visit(x.content_group_id,1)});return result}
+  window.toggleGroup=id=>{if(collapsedGroupIds.has(id))collapsedGroupIds.delete(id);else collapsedGroupIds.add(id);load()};
+  async function load(){const url=new URL(`${API}/healthcare-content-groups`);const q=el('search').value.trim();if(q)url.searchParams.set('q',q);el('status').textContent='Đang tải…';try{const r=await fetch(url),data=await r.json();if(!r.ok)throw Error(data.detail||`Lỗi API (${r.status})`);rows=data;const byId=new Map(rows.map(x=>[x.content_group_id,x]));if(!collapseStateInitialized&&!q){const parentIds=new Set(rows.filter(x=>x.parent_id&&byId.has(x.parent_id)).map(x=>x.parent_id));collapsedGroupIds=new Set(parentIds);collapseStateInitialized=true}renderParents();el('status').textContent=`Có ${rows.length} nhóm nội dung.`;const displayRows=treeRows(rows,Boolean(q));el('content-groups').innerHTML=displayRows.length?displayRows.map(({item:x,depth,hasChildren})=>{const parent=byId.get(x.parent_id);const branch=depth?'└─ ':'';const toggle=hasChildren?`<button class="tree-toggle" type="button" onclick="toggleGroup(${x.content_group_id})" title="${collapsedGroupIds.has(x.content_group_id)?'Mở rộng':'Thu gọn'}">${collapsedGroupIds.has(x.content_group_id)?'⊞':'⊟'}</button>`:'';const link=[x.illnesses_id&&`DS bệnh: ${x.illnesses_id}`,x.illness_id&&`Bệnh: ${x.illness_id}`,x.test_id&&`XN: ${x.test_id}`].filter(Boolean).join(' · ');const depthClass=depth?`tree-depth-${Math.min(depth,2)}`:'tree-root';return `<tr><td class="tree-code ${depthClass}">${branch}${esc(x.code)}</td><td class="tree-name ${depthClass}">${toggle}${branch}${esc(x.name)}</td><td>${parent?esc(parent.name):''}</td><td class="small">${esc(link)}</td><td>${x.is_active?'Đang dùng':'Tạm ngừng'}${x.is_deleted?' · Đã ngừng':''}</td><td>${esc(x.note)}</td><td class="text-nowrap"><button class="btn btn-sm btn-outline-success" onclick="edit(${x.content_group_id})">Sửa</button> <button class="btn btn-sm btn-outline-danger" onclick="removeItem(${x.content_group_id},'${esc(x.name).replace(/'/g,'&#039;')}')">Ngừng</button></td></tr>`}).join(''):'<tr><td colspan="7" class="text-center text-secondary py-4">Chưa có dữ liệu.</td></tr>'}catch(e){el('status').innerHTML=`<span class="text-danger">Không tải được dữ liệu: ${esc(e.message)}</span>`}}
+  window.edit=id=>{const x=rows.find(v=>v.content_group_id===id);if(!x)return;el('content-id').value=x.content_group_id;renderParents();el('code').value=x.code;el('name').value=x.name;el('parent-id').value=x.parent_id||'';el('sort-order').value=x.sort_order||0;el('note').value=x.note||'';el('is-active').checked=x.is_active;el('is-deleted').checked=x.is_deleted;window.scrollTo({top:0,behavior:'smooth'})};
+  window.removeItem=async(id,name)=>{if(!confirm(`Ngừng sử dụng nhóm “${name}”?`))return;const r=await fetch(`${API}/healthcare-content-groups/${id}`,{method:'DELETE'}),data=await r.json();if(!r.ok)return alert(data.detail||'Không thể ngừng nhóm.');reset();load()};
+  el('content-form').addEventListener('submit',async e=>{e.preventDefault();const id=el('content-id').value;const body={code:valueOrNull('code'),name:valueOrNull('name'),parent_id:numberOrNull('parent-id'),sort_order:numberOrNull('sort-order')||0,note:valueOrNull('note'),is_active:el('is-active').checked,is_deleted:el('is-deleted').checked};const r=await fetch(`${API}/healthcare-content-groups${id?`/${id}`:''}`,{method:id?'PUT':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),data=await r.json();if(!r.ok)return alert(data.detail||'Không thể lưu.');reset();load()});
+  el('reset').onclick=reset;el('search-button').onclick=load;el('reload-button').onclick=()=>{el('search').value='';load()};el('search').onkeydown=e=>{if(e.key==='Enter')load()};load();
+  </script><script src="menu-loader.js"></script>
+</body></html>

@@ -4,3 +4,7 @@ Nhật ký thay đổi - 2026-12-02
 - Bổ sung luồng liên thông Bộ Y tế JSON trong công cụ PKNK và bộ SKNN_LIENTHONG để kiểm tra điều kiện liên thông.
 - Không đưa lên Git các file .env, ini.txt, môi trường Python, dữ liệu người dùng, bản build và thư mục tạm.
 - Đối chiếu tài liệu BYT: tài khoản liên thông _api dùng để đăng nhập; sender_id là GLN, receiver_id là TTYQG, version là 1.0.6. Bản PKNK hiện tại còn cần cập nhật cấu hình/gói gửi trước khi thử gửi chính thức.
+
+Bổ sung ngày 2026-12-02:
+- Đưa thêm tài liệu đối chiếu nguồn HSSK, đặc tả OpenAPI và script tạo mẫu vào Git.
+- Các bản chạy, artifact, dữ liệu nhập khám, .env, ini.txt và bản đóng gói chứa cấu hình thật chưa đưa lên GitHub vì cần rà soát hoặc loại thông tin nhạy cảm.

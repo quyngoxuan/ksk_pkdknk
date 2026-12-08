@@ -13,6 +13,9 @@ internal sealed class SettingsForm : Form
     private readonly TextBox _ministryPassword = new() { UseSystemPasswordChar = true };
     private readonly TextBox _ministrySenderId = new();
     private readonly TextBox _ministryReceiverId = new();
+    private readonly TextBox _privateKeyPath = new();
+    private readonly TextBox _publicKeyPath = new();
+    private readonly TextBox _gatewayKeyPath = new();
 
     public AppSettings? Result { get; private set; }
 
@@ -20,7 +23,7 @@ internal sealed class SettingsForm : Form
     {
         Text = "Cấu hình KSK Liên thông";
         Width = 720;
-        Height = 620;
+        Height = 760;
         MinimumSize = new Size(650, 570);
         StartPosition = FormStartPosition.CenterParent;
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -36,11 +39,17 @@ internal sealed class SettingsForm : Form
         _ministryPassword.Text = current.MinistryPassword;
         _ministrySenderId.Text = current.MinistrySenderId;
         _ministryReceiverId.Text = current.MinistryReceiverId;
+        _privateKeyPath.Text = LooksLikeKey(current.ChecksumPrivateKeyPath) ? "" : current.ChecksumPrivateKeyPath;
+        _publicKeyPath.Text = LooksLikeKey(current.ChecksumPublicKeyPath) ? "" : current.ChecksumPublicKeyPath;
+        _gatewayKeyPath.Text = current.GatewayPublicKeyPath;
 
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 3, RowCount = 11 };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 3, RowCount = 14 };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 190));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
@@ -70,15 +79,24 @@ internal sealed class SettingsForm : Form
         AddRow(layout, 6, "Mật khẩu Agent", _ministryPassword, "Được mã hóa DPAPI theo tài khoản Windows trong ini.txt.");
         AddRow(layout, 7, "Sender ID", _ministrySenderId, "Mã định danh 13 số của bên phát tin.");
         AddRow(layout, 8, "Receiver ID", _ministryReceiverId, "Mã bên nhận tin, thường là TDLBYT theo cấu hình được cấp.");
+        AddRow(layout, 9, "Private key checksum", _privateKeyPath, "Đường dẫn PEM khóa riêng đơn vị.");
+        AddRow(layout, 10, "Public key đơn vị", _publicKeyPath, "Đường dẫn PEM khóa công khai tương ứng.");
+        AddRow(layout, 11, "Public key Trục BYT", _gatewayKeyPath, "Đường dẫn PEM khóa công khai của Trục.");
+        foreach (var (field, row) in new[] { (_privateKeyPath, 9), (_publicKeyPath, 10), (_gatewayKeyPath, 11) })
+        {
+            var keyBrowse = new Button { Text = "Chọn file…", Dock = DockStyle.Fill };
+            keyBrowse.Click += (_, _) => { using var picker = new OpenFileDialog { Filter = "Khóa PEM|*.pem;*.key;*.pub|Tất cả|*.*" }; if (picker.ShowDialog(this) == DialogResult.OK) field.Text = picker.FileName; };
+            layout.Controls.Add(keyBrowse, 2, row);
+        }
 
         var hint = new Label
         {
-            Text = $"File cấu hình: {AppSettings.IniPath}\r\nXML chỉ được ghi ra thư mục này khi bấm ‘Tải file XML’.",
+            Text = $"File cấu hình: {AppSettings.IniPath}\r\nChỉ lưu đường dẫn khóa; chưa xác minh chữ ký phản hồi BYT.",
             Dock = DockStyle.Fill,
             ForeColor = SystemColors.GrayText,
             TextAlign = ContentAlignment.MiddleLeft
         };
-        layout.Controls.Add(hint, 0, 9);
+        layout.Controls.Add(hint, 0, 12);
         layout.SetColumnSpan(hint, 3);
 
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
@@ -96,7 +114,7 @@ internal sealed class SettingsForm : Form
         };
         buttons.Controls.Add(save);
         buttons.Controls.Add(cancel);
-        layout.Controls.Add(buttons, 0, 10);
+        layout.Controls.Add(buttons, 0, 13);
         layout.SetColumnSpan(buttons, 3);
         Controls.Add(layout);
         AcceptButton = save;
@@ -160,11 +178,24 @@ internal sealed class SettingsForm : Form
             error = "Cổng BYT mới phải là URL HTTPS hợp lệ, ví dụ https://api-sandbox.emrhub.vn.";
             return false;
         }
+        foreach (var field in new[] { _privateKeyPath, _publicKeyPath, _gatewayKeyPath })
+        {
+            var path = field.Text.Trim();
+            if (string.IsNullOrEmpty(path)) continue;
+            if (LooksLikeKey(path) || !Path.IsPathFullyQualified(path) || !File.Exists(path))
+            {
+                error = "Ô khóa cần đường dẫn đầy đủ tới tệp có sẵn. Bấm Chọn file; không dán nội dung khóa vào ô.";
+                return false;
+            }
+        }
         settings = new AppSettings(uri.GetLeftPart(UriPartial.Authority).ToLowerInvariant() + apiPath,
             Path.GetFullPath(xmlDirectory), pattern, _batchApiKey.Text.Trim(), gatewayUri.GetLeftPart(UriPartial.Authority),
-            _ministryUsername.Text.Trim(), _ministryPassword.Text, _ministrySenderId.Text.Trim(), _ministryReceiverId.Text.Trim());
+            _ministryUsername.Text.Trim(), _ministryPassword.Text, _ministrySenderId.Text.Trim(), _ministryReceiverId.Text.Trim(),
+            _privateKeyPath.Text.Trim(), _publicKeyPath.Text.Trim(), _gatewayKeyPath.Text.Trim(), gatewayUri.GetLeftPart(UriPartial.Authority));
         return true;
     }
+
+    private static bool LooksLikeKey(string value) => value.TrimStart().StartsWith("MII", StringComparison.Ordinal) || value.Contains("-----BEGIN", StringComparison.Ordinal);
 
     private static bool IsPrivateNetworkOrLoopback(string host)
     {

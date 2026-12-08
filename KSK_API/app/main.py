@@ -1,6 +1,7 @@
 from datetime import date, datetime, time
 from datetime import timedelta
 import asyncio
+import base64
 from copy import copy
 import hashlib
 import hmac
@@ -18,7 +19,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, sta
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, RedirectResponse, Response
-from sqlalchemy import and_, func, inspect, text, or_
+from sqlalchemy import and_, bindparam, func, inspect, text, or_
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 from starlette.background import BackgroundTask
@@ -34,12 +35,14 @@ from openpyxl.utils import get_column_letter
 from .config import get_settings
 from .database import SessionLocal, get_db
 from .lienthong import build_envelope, login as lien_thong_login, push as lien_thong_push
+from .byt_json_3670 import build_byt_json
+from .cls_indicators import PANEL_TEST_CODES, router as cls_indicators_router, resolved_json_tests
 from .word_export import (EXAM_REPORT_RESULT_COLUMNS, create_administrative_docx,
                           create_campaign_administrative_docx, exam_report_values)
 from .models import (AdministrativeProvince, AdministrativeWard, Company, ExamAdditionalHistory, ExamCampaign, ExamClinicalResult, ExamFamilyHistory,
                      ExamKskFieldValue, ExamParaclinicalResult, ExamPersonalHistory, HealthExam,
                      HealthcareContentGroup, Icd10Code, KskFacilityProfile, KskXmlFieldDefinition, LienThongBatch, LienThongBatchItem, Patient, PatientExamCampaign, ServiceCatalog, DoctorCatalog, TitleCatalog)
-from .schemas import (AdditionalHistoryInput, AdministrativeProvinceRead, AdministrativeWardRead, ClinicalResultInput, CompanyCreate, CompanyRead, DeleteResult,
+from .schemas import (AdditionalHistoryInput, AdministrativeProvinceRead, AdministrativeWardRead, ClinicalResultInput, CompanyCreate, CompanyRead, DeleteResult, DoctorSignatureInput,
                       CompanyUpdate, ExamCampaignCreate, ExamCampaignRead, ExamCampaignUpdate, FamilyHistoryInput,
                       HealthcareContentGroupCreate, HealthcareContentGroupRead, HealthcareContentGroupUpdate,
                       ServiceCatalogCreate, ServiceCatalogRead, ServiceCatalogUpdate,
@@ -72,6 +75,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.include_router(cls_indicators_router)
 
 
 @app.exception_handler(SQLAlchemyError)
@@ -437,6 +441,30 @@ def deactivate_doctor(doctor_id: int, db: Session = Depends(get_db)):
     return item
 
 
+@app.get("/api/v1/doctors/{doctor_id}/signature-image", tags=["Danh mục bác sĩ"])
+def get_doctor_signature_image(doctor_id: int, db: Session = Depends(get_db)):
+    get_doctor_or_404(db, doctor_id)
+    value = db.execute(text("SELECT SignatureImageBase64 FROM dbo.DoctorCatalogs WHERE ID=:id"), {"id": doctor_id}).scalar()
+    return {"image_base64": value}
+
+
+@app.put("/api/v1/doctors/{doctor_id}/signature-image", tags=["Danh mục bác sĩ"])
+def save_doctor_signature_image(doctor_id: int, payload: DoctorSignatureInput, db: Session = Depends(get_db)):
+    get_doctor_or_404(db, doctor_id)
+    value = payload.image_base64
+    if value:
+        try:
+            raw = base64.b64decode(value, validate=True)
+        except (ValueError, TypeError):
+            raise HTTPException(422, detail="Ảnh chữ ký không phải Base64 hợp lệ.")
+        if len(raw) > 1024 * 1024 or not (raw.startswith(b"\x89PNG\r\n\x1a\n") or raw.startswith(b"\xff\xd8\xff")):
+            raise HTTPException(422, detail="Ảnh chữ ký phải là PNG hoặc JPEG và không vượt quá 1 MB.")
+    db.execute(text("UPDATE dbo.DoctorCatalogs SET SignatureImageBase64=:value, UpdatedAt=:now WHERE ID=:id"),
+               {"value": value or None, "now": datetime.now(), "id": doctor_id})
+    db.commit()
+    return {"saved": bool(value)}
+
+
 def get_exam_visit_service_stats(db: Session, from_date: date, to_date: date) -> list[dict[str, object]]:
     """Count visits by the service selected for the company owning each campaign."""
     if to_date < from_date:
@@ -548,12 +576,15 @@ def delete_exam_records(db: Session, exam_ids: list[int]) -> None:
     # Older deployments may not have the optional linkage-batch tables yet.
     # Do not make ordinary patient/exam deletion depend on that migration.
     has_batch_items = inspect(db.get_bind()).has_table("LienThongBatchItem")
+    has_indicators = inspect(db.get_bind()).has_table("ExamParaclinicalIndicators")
     # SQL Server limits a statement to 2,100 parameters. Keep every chunk in
     # the caller's existing transaction so a failed import can roll back all.
     for start in range(0, len(exam_ids), 500):
         chunk = exam_ids[start:start + 500]
         if has_batch_items:
             db.query(LienThongBatchItem).filter(LienThongBatchItem.exam_id.in_(chunk)).delete(synchronize_session=False)
+        if has_indicators:
+            db.execute(text("DELETE FROM dbo.ExamParaclinicalIndicators WHERE ParaclinicalResultId IN (SELECT ParaclinicalResultId FROM dbo.ExamParaclinicalResults WHERE ExamId IN :ids)").bindparams(bindparam("ids", expanding=True)), {"ids": chunk})
         db.query(ExamFamilyHistory).filter(ExamFamilyHistory.exam_id.in_(chunk)).delete(synchronize_session=False)
         db.query(ExamPersonalHistory).filter(ExamPersonalHistory.exam_id.in_(chunk)).delete(synchronize_session=False)
         db.query(ExamAdditionalHistory).filter(ExamAdditionalHistory.exam_id.in_(chunk)).delete(synchronize_session=False)
@@ -668,7 +699,7 @@ def _adult_form_code(exam: HealthExam) -> str:
     patient = exam.patient
     if not patient.date_of_birth:
         return "ADULT"
-    exam_day = exam.exam_date.date() if isinstance(exam.exam_date, datetime) else date.today()
+    exam_day = exam.exam_date.date() if isinstance(exam.exam_date, datetime) else (exam.exam_date or date.today())
     age = exam_day.year - patient.date_of_birth.year - ((exam_day.month, exam_day.day) < (patient.date_of_birth.month, patient.date_of_birth.day))
     return "ADULT" if age >= 18 else "UNSUPPORTED"
 
@@ -782,7 +813,7 @@ def get_linkage_readiness(exam: HealthExam, db: Session) -> LinkageReadiness:
         value = values.get(definition.field_code)
         if not value:
             errors.append(LinkageValidationIssue(field_code=definition.field_code, field_name=field_name, message="Thiếu trường bắt buộc theo QĐ 2062/QĐ-BYT."))
-        elif definition.max_length and len(value) > definition.max_length:
+        elif definition.max_length and len(value) > definition.max_length and not (definition.field_code == "PHAN_LOAI_SK" and value == "99"):
             errors.append(LinkageValidationIssue(field_code=definition.field_code, field_name=field_name, message=f"Vượt quá độ dài tối đa {definition.max_length}."))
 
     if exam.status != "Completed":
@@ -791,8 +822,8 @@ def get_linkage_readiness(exam: HealthExam, db: Session) -> LinkageReadiness:
         errors.append(LinkageValidationIssue(field_code="GIOI_TINH", field_name="Giới tính", message="Chỉ chấp nhận mã 1 (nam) hoặc 2 (nữ)."))
     if values.get("NGUON_CHI_TRA") and values.get("NGUON_CHI_TRA") not in {"1", "2", "3", "4", "5", "9"}:
         errors.append(LinkageValidationIssue(field_code="NGUON_CHI_TRA", field_name="Nguồn chi trả", message="Phải là một trong các mã 1, 2, 3, 4, 5 hoặc 9."))
-    if values.get("PHAN_LOAI_SK") and values.get("PHAN_LOAI_SK") not in {"1", "2", "3", "4", "5"}:
-        errors.append(LinkageValidationIssue(field_code="PHAN_LOAI_SK", field_name="Phân loại sức khỏe", message="Phải là mã loại sức khỏe 1 đến 5."))
+    if values.get("PHAN_LOAI_SK") and values.get("PHAN_LOAI_SK") not in {"1", "2", "3", "4", "5", "99"}:
+        errors.append(LinkageValidationIssue(field_code="PHAN_LOAI_SK", field_name="Phân loại sức khỏe", message="Phải là mã loại sức khỏe 1 đến 5 hoặc 99."))
     if exam.conclusion_disease_codes and any(not chunk.strip() for chunk in exam.conclusion_disease_codes.split(";")):
         warnings.append(LinkageValidationIssue(field_code="KET_LUAN_BENH", field_name="Kết luận bệnh", message="Chuẩn hóa nhiều mã ICD-10 bằng dấu chấm phẩy, không để phần tử rỗng."))
     if not exam.clinical_results:
@@ -800,6 +831,74 @@ def get_linkage_readiness(exam: HealthExam, db: Session) -> LinkageReadiness:
     if not exam.paraclinical_results:
         warnings.append(LinkageValidationIssue(field_code="PARACLINICAL_RESULTS", field_name="Khám cận lâm sàng", message="Chưa có chỉ số cận lâm sàng; chỉ phù hợp nếu không có chỉ định."))
     return LinkageReadiness(exam_id=exam.exam_id, form_code=form_code, ready=not errors, errors=errors, warnings=warnings)
+
+
+def _json_standard_values(exam: HealthExam) -> dict[str, str]:
+    """JSON signatures must belong to this exam, never come from reusable settings."""
+    values = _standard_values(exam)
+    # QD 3176 uses yyyyMMddHHmm. An unknown birth time may be 0000; an
+    # For date-only visits the configured convention is midnight; this is an
+    # unknown time, not evidence the patient actually arrived at midnight.
+    birth = values.get("NGAY_SINH", "")
+    if len(birth) == 8 and birth.isdigit():
+        values["NGAY_SINH"] = birth + "0000"
+    arrival = values.get("NGAY_VAO", "")
+    if len(arrival) == 8 and arrival.isdigit():
+        exam_datetime = exam.exam_date
+        if isinstance(exam_datetime, datetime) and exam_datetime.strftime("%Y%m%d") == arrival:
+            values["NGAY_VAO"] = exam_datetime.strftime("%Y%m%d%H%M")
+        else:
+            values["NGAY_VAO"] = arrival + "0000"
+    per_exam = {item.field_code: item.field_value.strip()
+                for item in getattr(exam, "ksk_field_values", [])
+                if item.field_code in {"CKS_NGUOI_KET_LUAN", "CKS_BENH_VIEN"}
+                and item.field_value and item.field_value.strip()}
+    for code in ("CKS_NGUOI_KET_LUAN", "CKS_BENH_VIEN"):
+        values[code] = per_exam.get(code, "")
+    return values
+
+
+def get_json_linkage_readiness(exam: HealthExam, db: Session) -> LinkageReadiness:
+    """Apply the existing clinical checks and JSON-specific fields before BYT push."""
+    base = get_linkage_readiness(exam, db)
+    errors = [issue for issue in base.errors if not (issue.field_code == "MA_LK" and exam.exam_code)]
+    warnings = list(base.warnings)
+    values = _json_standard_values(exam)
+    for code, label in (("NGAY_SINH", "Ngày sinh"), ("NGAY_VAO", "Thời điểm đến khám")):
+        value = values.get(code, "")
+        if len(value) != 12 or not value.isdigit():
+            if not any(issue.field_code == code for issue in errors):
+                message = ("Thiếu giờ/phút đến khám; nhập NGAY_VAO dạng yyyyMMddHHmm từ thời điểm thực tế."
+                           if code == "NGAY_VAO" and not value else "Cần 12 chữ số theo định dạng yyyyMMddHHmm của QĐ 3176.")
+                errors.append(LinkageValidationIssue(field_code=code, field_name=label, message=message))
+            continue
+        try:
+            datetime.strptime(value, "%Y%m%d%H%M")
+        except ValueError:
+            errors.append(LinkageValidationIssue(field_code=code, field_name=label,
+                message="Ngày hoặc giờ không hợp lệ theo định dạng yyyyMMddHHmm."))
+    for code, label in (("CKS_NGUOI_KET_LUAN", "Chữ ký người kết luận"),
+                        ("CKS_BENH_VIEN", "Chữ ký cơ sở")):
+        signature = values.get(code)
+        if not signature and not any(issue.field_code == code for issue in errors):
+            errors.append(LinkageValidationIssue(field_code=code, field_name=label,
+                message="Thiếu chữ ký bắt buộc theo QĐ 3670."))
+        elif signature:
+            try:
+                signature_bytes = base64.b64decode(signature, validate=True)
+            except ValueError:
+                errors.append(LinkageValidationIssue(field_code=code, field_name=label,
+                    message="Chữ ký phải là chuỗi Base64 hợp lệ."))
+            else:
+                if signature_bytes.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF8", b"BM")):
+                    errors.append(LinkageValidationIssue(field_code=code, field_name=label,
+                        message="Đang cấu hình ảnh chữ ký Base64; cần chữ ký số thực của hồ sơ."))
+    if not (values.get("MA_LK") or exam.exam_code):
+        errors.append(LinkageValidationIssue(field_code="MA_LK", field_name="Mã lần khám", message="Thiếu mã lần khám bắt buộc."))
+    warnings.append(LinkageValidationIssue(field_code="CLS_SUMMARY_ONLY", field_name="Cận lâm sàng",
+        message="JSON chỉ gồm kết luận CLS dạng tổng hợp; các chỉ số chi tiết chưa được gửi."))
+    return LinkageReadiness(exam_id=exam.exam_id, form_code=base.form_code,
+                            ready=not errors, errors=errors, warnings=warnings)
 
 
 def build_exam_xml_preview(exam: HealthExam) -> tuple[str, list[str]]:
@@ -983,7 +1082,7 @@ def build_exam_json_preview(exam: HealthExam) -> tuple[dict, list[str]]:
     differ from the legacy XML integration.
     """
     values = _standard_values(exam)
-    warnings = ["JSON theo Phụ lục 02 - ví dụ phiếu khám sức khỏe định kỳ cho người trên 18 tuổi; chưa ký số."]
+    warnings = ["Đây là JSON xem trước; chữ ký giao dịch được tạo khi bấm Ký và đẩy JSON."]
 
     def value(code: str, fallback: object | None = None) -> str:
         candidate = values.get(code)
@@ -991,7 +1090,7 @@ def build_exam_json_preview(exam: HealthExam) -> tuple[dict, list[str]]:
             candidate = fallback
         return _as_text(candidate)
 
-    exam_day = exam.exam_date.date() if isinstance(exam.exam_date, datetime) else date.today()
+    exam_day = exam.exam_date.date() if isinstance(exam.exam_date, datetime) else (exam.exam_date or date.today())
     age = ""
     if exam.patient.date_of_birth:
         birth = exam.patient.date_of_birth
@@ -1082,6 +1181,15 @@ def build_exam_json_preview(exam: HealthExam) -> tuple[dict, list[str]]:
     if not tests:
         warnings.append("Hồ sơ chưa có kết quả cận lâm sàng.")
     return payload, warnings
+
+
+def build_exam_json_3670_preview(exam: HealthExam, db: Session) -> tuple[dict, list[str]]:
+    """Map currently stored PKNK fields into the QD 3670 JSON preview."""
+    old_payload, warnings = build_exam_json_preview(exam)
+    document, mapping_warnings = build_byt_json(
+        _json_standard_values(exam), old_payload, exam.exam_date, exam.paraclinical_results
+    )
+    return document, warnings + mapping_warnings
 
 
 @app.get("/", tags=["Hệ thống"])
@@ -2853,19 +2961,35 @@ def list_campaign_exams(
     # its current state to NeedResend.  Keep this history separate from the
     # current state so the desktop can show that it was successfully pushed.
     success_exam_ids: set[int] = set()
+    json_latest_items: dict[int, LienThongBatchItem] = {}
+    json_success_exam_ids: set[int] = set()
     if exams and inspect(db.get_bind()).has_table("LienThongBatchItem"):
         success_exam_ids = {
             exam_id for (exam_id,) in db.query(LienThongBatchItem.exam_id)
+            .join(LienThongBatch, LienThongBatchItem.batch_id == LienThongBatch.batch_id)
             .filter(
                 LienThongBatchItem.exam_id.in_([exam.exam_id for exam in exams]),
                 LienThongBatchItem.status == "Success",
+                ~LienThongBatch.status.like("BYT%"),
             )
             .distinct()
             .all()
         }
+        json_items = (db.query(LienThongBatchItem)
+                      .join(LienThongBatch, LienThongBatchItem.batch_id == LienThongBatch.batch_id)
+                      .filter(LienThongBatchItem.exam_id.in_([exam.exam_id for exam in exams]),
+                              LienThongBatch.status.like("BYT%"))
+                      .order_by(LienThongBatchItem.created_at.desc(), LienThongBatchItem.batch_item_id.desc())
+                      .all())
+        for item in json_items:
+            json_latest_items.setdefault(item.exam_id, item)
+            if item.status == "Success":
+                json_success_exam_ids.add(item.exam_id)
     result = []
     for exam in exams:
         readiness = get_linkage_readiness(exam, db)
+        json_readiness = get_json_linkage_readiness(exam, db)
+        json_item = json_latest_items.get(exam.exam_id)
         result.append({
             "exam_id": exam.exam_id,
             "patient_id": exam.patient_id,
@@ -2880,6 +3004,10 @@ def list_campaign_exams(
             "mst": exam.patient.mst,
             "ready": readiness.ready,
             "readiness_errors": [issue.model_dump() for issue in readiness.errors],
+            "json_ready": json_readiness.ready,
+            "json_readiness_errors": [issue.model_dump() for issue in json_readiness.errors],
+            "json_lien_thong_status": json_item.status if json_item else "NotSent",
+            "json_linked": exam.exam_id in json_success_exam_ids,
         })
     return result
 
@@ -2955,7 +3083,29 @@ def replace_clinical_results(exam_id: int, payload: list[ClinicalResultInput], d
 
 @app.put("/api/v1/exams/{exam_id}/paraclinical-results", response_model=HealthExamDetail, tags=["Khám cận lâm sàng"])
 def replace_paraclinical_results(exam_id: int, payload: list[ParaclinicalResultInput], db: Session = Depends(get_db)):
-    return replace_children(db, exam_id, ExamParaclinicalResult, payload, "paraclinical_results")
+    exam = get_exam_or_404(db, exam_id, detailed=True)
+    codes = [item.test_code for item in payload]
+    if len(codes) != len(set(codes)):
+        raise HTTPException(422, detail="Mã xét nghiệm bị trùng.")
+    existing = {item.test_code: item for item in exam.paraclinical_results}
+    if len(existing) != len(exam.paraclinical_results):
+        raise HTTPException(409, detail="Hồ sơ có mã xét nghiệm trùng; cần kiểm tra dữ liệu trước khi lưu.")
+    has_indicators = inspect(db.connection()).has_table("ExamParaclinicalIndicators")
+    for item in exam.paraclinical_results:
+        if item.test_code not in codes:
+            if has_indicators and db.execute(text("SELECT 1 FROM dbo.ExamParaclinicalIndicators WHERE ParaclinicalResultId=:id"), {"id": item.paraclinical_result_id}).first():
+                raise HTTPException(409, detail=f"Kết quả {item.test_code} có chỉ số chi tiết; không thể xóa kết quả gốc khi lưu.")
+            db.delete(item)
+    for item in payload:
+        record = existing.get(item.test_code)
+        if record:
+            for key, value in item.model_dump().items():
+                setattr(record, key, value)
+        else:
+            db.add(ExamParaclinicalResult(exam_id=exam_id, **item.model_dump()))
+    mark_exam_changed_after_linkage(exam)
+    commit_or_conflict(db, "Không thể lưu kết quả cận lâm sàng.")
+    return get_exam_or_404(db, exam_id, detailed=True)
 
 
 @app.get("/api/v1/exams/{exam_id}/lien-thong/readiness", response_model=LinkageReadiness, tags=["Liên thông HSSK"])
@@ -2984,6 +3134,13 @@ def preview_exam_linkage_xml(exam_id: int, campaign_id: int = Query(..., gt=0), 
     }
 
 
+@app.get("/api/v1/lien-thong/json-capabilities", tags=["Liên thông HSSK"])
+def byt_json_capabilities():
+    """Let desktop verify the JSON batch and audit protocol before any push."""
+    return {"protocol": "BYT_JSON_3670_V2", "batch_channel": True, "audit_status": True,
+            "per_exam_signatures": True, "reject_image_signatures": True}
+
+
 @app.get("/api/v1/exams/{exam_id}/lien-thong/json-preview", tags=["Liên thông HSSK"])
 def preview_exam_linkage_json(exam_id: int, campaign_id: int = Query(..., gt=0), db: Session = Depends(get_db)):
     """Build the unsigned JSON document required by the new Ministry data gateway."""
@@ -2992,8 +3149,8 @@ def preview_exam_linkage_json(exam_id: int, campaign_id: int = Query(..., gt=0),
         raise HTTPException(status_code=422, detail="Lần khám không thuộc đợt khám đang chọn.")
     if _adult_form_code(exam) != "ADULT":
         raise HTTPException(status_code=422, detail="Mẫu JSON mới hiện hỗ trợ hồ sơ từ đủ 18 tuổi.")
-    payload, warnings = build_exam_json_preview(exam)
-    readiness = get_linkage_readiness(exam, db)
+    payload, warnings = build_exam_json_3670_preview(exam, db)
+    readiness = get_json_linkage_readiness(exam, db)
     return {
         "exam_id": exam.exam_id,
         "campaign_id": exam.campaign_id,
@@ -3232,11 +3389,12 @@ def get_batch_or_404(db: Session, batch_id: int) -> LienThongBatch:
 def refresh_batch_status(batch: LienThongBatch) -> None:
     terminal = {"Success", "Rejected", "Failed", "Uncertain", "NotReady"}
     states = {item.status for item in batch.items}
+    is_json = batch.status.startswith("BYT")
     if states and states <= terminal:
-        batch.status = "Completed" if states == {"Success"} else "CompletedWithErrors"
+        batch.status = ("BYTCompleted" if states == {"Success"} else "BYTCompletedErrors") if is_json else ("Completed" if states == {"Success"} else "CompletedWithErrors")
         batch.completed_at = datetime.now()
-    elif states & {"Signing", "Signed", "Sending"}:
-        batch.status = "InProgress"
+    elif states & {"Signing", "Signed", "Sending", "Accepted", "Processing"}:
+        batch.status = "BYTInProgress" if is_json else "InProgress"
         batch.started_at = batch.started_at or datetime.now()
         batch.completed_at = None
 
@@ -3266,9 +3424,9 @@ def create_lien_thong_batch(payload: LienThongBatchCreate, _: None = Depends(req
     if len(exams) != len(exam_ids):
         raise HTTPException(status_code=422, detail="Một hoặc nhiều lần khám không thuộc đợt khám đã chọn.")
     batch = LienThongBatch(company_id=payload.company_id, campaign_id=payload.campaign_id,
-                           status="Prepared", created_at=datetime.now())
+                           status="BYTPrepared" if payload.channel == "BYT_JSON" else "Prepared", created_at=datetime.now())
     for exam in exams:
-        readiness = get_linkage_readiness(exam, db)
+        readiness = get_json_linkage_readiness(exam, db) if payload.channel == "BYT_JSON" else get_linkage_readiness(exam, db)
         item = LienThongBatchItem(
             exam_id=exam.exam_id,
             status="Queued" if readiness.ready else "NotReady",
@@ -3276,11 +3434,11 @@ def create_lien_thong_batch(payload: LienThongBatchCreate, _: None = Depends(req
             created_at=datetime.now(),
         )
         batch.items.append(item)
-        if item.status == "Queued" and exam.lien_thong_status not in {"Linked", "Sending", "Signed", "Signing"}:
+        if payload.channel != "BYT_JSON" and item.status == "Queued" and exam.lien_thong_status not in {"Linked", "Sending", "Signed", "Signing"}:
             exam.lien_thong_status = "Queued"
             exam.lien_thong_last_error = None
     if batch.items and all(item.status == "NotReady" for item in batch.items):
-        batch.status = "CompletedWithErrors"
+        batch.status = "BYTCompletedErrors" if payload.channel == "BYT_JSON" else "CompletedWithErrors"
         batch.completed_at = datetime.now()
     db.add(batch)
     db.commit()
@@ -3315,10 +3473,10 @@ def update_lien_thong_batch_item(batch_id: int, item_id: int, payload: LienThong
     now = datetime.now()
     if payload.status == "Signed":
         item.signed_at = now
-    if payload.status in {"Success", "Rejected", "Uncertain"}:
+    if payload.status in {"Accepted", "Processing", "Success", "Rejected", "Uncertain"}:
         item.sent_at = now
-    exam = get_exam_or_404(db, item.exam_id)
-    if payload.status == "Success":
+    exam = get_exam_or_404(db, item.exam_id) if not batch.status.startswith("BYT") else None
+    if exam is not None and payload.status == "Success":
         exam.lien_thong_status = "Linked"
         exam.lien_thong_at = now
         exam.lien_thong_batch_item_id = item.batch_item_id
@@ -3326,14 +3484,14 @@ def update_lien_thong_batch_item(batch_id: int, item_id: int, payload: LienThong
         exam.lien_thong_message_id = item.message_id
         exam.lien_thong_last_error = None
         exam.lien_thong_xml_sha256 = item.xml_sha256
-    elif payload.status in {"Rejected", "Failed", "Uncertain", "NotReady"}:
+    elif exam is not None and payload.status in {"Accepted", "Processing", "Rejected", "Failed", "Uncertain", "NotReady"}:
         exam.lien_thong_status = payload.status
         exam.lien_thong_batch_item_id = item.batch_item_id
         exam.lien_thong_transaction_code = item.transaction_code
         exam.lien_thong_message_id = item.message_id
         exam.lien_thong_last_error = item.last_error
         exam.lien_thong_xml_sha256 = item.xml_sha256
-    elif payload.status in {"Signing", "Signed", "Sending"}:
+    elif exam is not None and payload.status in {"Signing", "Signed", "Sending"}:
         exam.lien_thong_status = payload.status
         exam.lien_thong_batch_item_id = item.batch_item_id
     refresh_batch_status(batch)

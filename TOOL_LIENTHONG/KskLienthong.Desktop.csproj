@@ -10,7 +10,9 @@
     <RootNamespace>KskLienthong</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <Content Include="Mau_Import_KSK_Tren18.xlsm" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Compile Remove="SKNN_LIENTHONG\**\*.cs" />
+    <Compile Remove="tests\**\*.cs" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>

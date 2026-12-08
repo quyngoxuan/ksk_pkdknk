@@ -153,6 +153,10 @@ class DoctorCatalogRead(DoctorCatalogBase):
     updated_at: datetime | None = None
 
 
+class DoctorSignatureInput(APIModel):
+    image_base64: str | None = Field(default=None, max_length=1398104)
+
+
 class CompanyExamVisitStatRead(APIModel):
     company_id: int
     company_name: str
@@ -293,10 +297,11 @@ class LienThongBatchCreate(APIModel):
     company_id: int = Field(gt=0)
     campaign_id: int = Field(gt=0)
     exam_ids: list[int] = Field(min_length=1, max_length=500)
+    channel: Literal["XML", "BYT_JSON"] = "XML"
 
 
 class LienThongBatchItemUpdate(APIModel):
-    status: Literal["Signing", "Signed", "Sending", "Success", "Rejected", "Failed", "Uncertain", "NotReady"]
+    status: Literal["Signing", "Signed", "Sending", "Accepted", "Processing", "Success", "Rejected", "Failed", "Uncertain", "NotReady"]
     xml_sha256: str | None = Field(default=None, pattern=r"^[A-Fa-f0-9]{64}$")
     message_id: str | None = Field(default=None, max_length=100)
     transaction_code: str | None = Field(default=None, max_length=100)

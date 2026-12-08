@@ -29,4 +29,4 @@ Màn hình **Liên thông CSDL sức khỏe BYT (JSON)** là luồng riêng, kh�
 
 Trong **Cấu hình API**, nhập Base URL Sandbox/Production, Agent Account, mật khẩu, Sender ID và Receiver ID do Trục dữ liệu Bộ Y tế cấp. Tài khoản và mật khẩu được bảo vệ bằng Windows DPAPI theo tài khoản Windows đang sử dụng; không lưu PIN USB Token.
 
-Chuỗi được ký là JSON nén của `{ header, data }`, sử dụng RSA-SHA256. Trước khi gửi dữ liệu thật, cần gửi thử Sandbox và xác nhận với đơn vị tiếp nhận rằng cách chuẩn hóa chuỗi ký này phù hợp với Agent Account được cấp.
+Luồng BYT JSON hiện ký RSA-SHA256 trên chuỗi `UPPERCASE(SHA256(header)) + "." + UPPERCASE(SHA256(data))`; `data` là chuỗi Base64. Mã phiên bản lấy từ phản hồi đăng nhập. Sau khi Trục tiếp nhận, công cụ gọi `/api/platform/audit/status` và chỉ ghi thành công khi có xác nhận đồng bộ. Xem [hướng dẫn ký/gửi JSON](HUONG_DAN_KY_GUI_JSON_BYT.md) để kiểm tra từng hồ sơ và nhật ký.

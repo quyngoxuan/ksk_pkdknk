@@ -959,6 +959,25 @@
                     ></textarea>
                     <div id="periodic-services-table"></div>
                   </div>
+                  <div class="col-12 border-top pt-3 d-none">
+                    <h3 class="subheading">Chỉ số cận lâm sàng chi tiết</h3>
+                    <p class="small text-secondary">Lưu kết quả cận lâm sàng trước, sau đó chọn kết quả gốc để nhập từng chỉ số. Ánh xạ mã BYT được duyệt trong công cụ liên thông.</p>
+                    <div class="row g-2 align-items-end">
+                      <div class="col-md-8"><label class="form-label" for="cls-parent">Kết quả CLS gốc</label><select id="cls-parent" class="form-select"><option value="">-- Chọn kết quả --</option></select></div>
+                      <div class="col-md-4"><button type="button" id="cls-refresh" class="btn btn-outline-success">Tải chỉ số</button></div>
+                    </div>
+                    <div id="cls-message" class="small mt-2" role="status"></div>
+                    <div class="table-responsive mt-2"><table class="table table-sm table-bordered"><thead><tr><th>Mã chỉ số nội bộ</th><th>Tên chỉ số</th><th>Kết quả</th><th>Đơn vị</th><th>Khoảng tham chiếu</th><th>Kết luận</th><th></th></tr></thead><tbody id="cls-rows"></tbody></table></div>
+                    <div class="row g-2">
+                      <div class="col-md-2"><label class="form-label" for="cls-code">Mã nội bộ *</label><input id="cls-code" class="form-control" maxlength="50" placeholder="VD: RBC"></div>
+                      <div class="col-md-3"><label class="form-label" for="cls-name">Tên chỉ số *</label><input id="cls-name" class="form-control" maxlength="200"></div>
+                      <div class="col-md-2"><label class="form-label" for="cls-value">Kết quả</label><input id="cls-value" class="form-control" maxlength="1000"></div>
+                      <div class="col-md-1"><label class="form-label" for="cls-unit">Đơn vị</label><input id="cls-unit" class="form-control" maxlength="50"></div>
+                      <div class="col-md-2"><label class="form-label" for="cls-range">Tham chiếu</label><input id="cls-range" class="form-control" maxlength="200"></div>
+                      <div class="col-md-2"><label class="form-label" for="cls-conclusion">Kết luận</label><input id="cls-conclusion" class="form-control" maxlength="1000"></div>
+                      <div class="col-12"><button type="button" id="cls-save" class="btn btn-outline-success">Lưu chỉ số</button> <button type="button" id="cls-clear" class="btn btn-outline-secondary">Nhập mới</button></div>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -2755,9 +2774,79 @@
           method: "PUT",
           body: JSON.stringify(tests),
         });
+        await loadClsIndicators();
         flash("Đã lưu khám cận lâm sàng.");
         return true;
       }
+      const clsElement = id => document.getElementById(`cls-${id}`);
+      let clsResults = [];
+      let clsExamId = null;
+      function clearClsEditor() {
+        for (const id of ["code", "name", "value", "unit", "range", "conclusion"]) clsElement(id).value = "";
+        clsElement("code").readOnly = false;
+      }
+      function renderClsIndicators() {
+        const parent = clsResults.find(x => String(x.paraclinical_result_id) === clsElement("parent").value);
+        const rows = clsElement("rows");
+        rows.replaceChildren();
+        for (const item of parent?.indicators || []) {
+          const row = rows.insertRow();
+          for (const val of [item.component_code, item.component_name, item.result_value, item.unit, item.reference_range, item.conclusion]) row.insertCell().textContent = val || "";
+          const cell = row.insertCell();
+          const edit = document.createElement("button");
+          edit.type = "button"; edit.className = "btn btn-sm btn-outline-primary me-1"; edit.textContent = "Sửa";
+          edit.onclick = () => {
+            for (const [id, key] of Object.entries({code:"component_code", name:"component_name", value:"result_value", unit:"unit", range:"reference_range", conclusion:"conclusion"})) clsElement(id).value = item[key] || "";
+            clsElement("code").readOnly = true;
+          };
+          const remove = document.createElement("button");
+          remove.type = "button"; remove.className = "btn btn-sm btn-outline-danger"; remove.textContent = "Xóa";
+          remove.onclick = async () => {
+            if (!confirm(`Xóa chỉ số ${item.component_name} khỏi hồ sơ này?`)) return;
+            const key = prompt("Nhập khóa Batch API để xóa chỉ số:"); if (!key) return;
+            try {
+              await request(`/exams/${clsExamId}/cls-indicators/${parent.paraclinical_result_id}/${encodeURIComponent(item.component_code)}`, {method:"DELETE", headers:{"X-KSK-Batch-Key":key}});
+              clearClsEditor(); await loadClsIndicators(); clsElement("message").textContent = "Đã xóa chỉ số.";
+            } catch (error) { clsElement("message").textContent = error.message; }
+          };
+          cell.append(edit, remove);
+        }
+      }
+      async function loadClsIndicators() {
+        const examId = state.examId;
+        const select = clsElement("parent"), previous = select.value;
+        if (!examId) { clsResults = []; clsExamId = null; select.replaceChildren(new Option("-- Lưu kết quả CLS trước --", "")); renderClsIndicators(); return; }
+        clsElement("message").textContent = "Đang tải chỉ số...";
+        try {
+          const data = await request(`/exams/${examId}/cls-indicators`);
+          if (state.examId !== examId) return;
+          clsExamId = examId; clsResults = data.results || [];
+          select.replaceChildren(new Option("-- Chọn kết quả --", ""));
+          for (const item of clsResults) select.add(new Option(`${item.test_code} — ${item.test_name}`, item.paraclinical_result_id));
+          if (clsResults.some(x => String(x.paraclinical_result_id) === previous)) select.value = previous;
+          renderClsIndicators(); clsElement("message").textContent = "";
+        } catch (error) {
+          clsResults = []; clsExamId = null; select.replaceChildren(new Option("-- Không tải được kết quả --", "")); renderClsIndicators();
+          clsElement("message").textContent = `Không tải được chỉ số: ${error.message}`;
+        }
+      }
+      clsElement("refresh").addEventListener("click", loadClsIndicators);
+      document.querySelector('[data-bs-target="#laboratory"]')?.addEventListener("shown.bs.tab", loadClsIndicators);
+      clsElement("parent").addEventListener("change", () => { clearClsEditor(); renderClsIndicators(); });
+      clsElement("clear").addEventListener("click", clearClsEditor);
+      clsElement("save").addEventListener("click", async () => {
+        const parentId = clsElement("parent").value, code = clsElement("code").value.trim().toUpperCase();
+        const componentName = clsElement("name").value.trim(), result = clsElement("value").value.trim(), conclusion = clsElement("conclusion").value.trim();
+        if (!parentId || !clsExamId || clsExamId !== state.examId) { clsElement("message").textContent = "Hãy tải và chọn kết quả CLS gốc của hồ sơ hiện tại."; return; }
+        if (!/^[A-Z0-9_]{1,50}$/.test(code) || !componentName || (!result && !conclusion)) { clsElement("message").textContent = "Nhập mã nội bộ A–Z, 0–9, dấu gạch dưới; tên và kết quả hoặc kết luận."; return; }
+        const key = prompt("Nhập khóa Batch API để lưu chỉ số:"); if (!key) return;
+        const button = clsElement("save"); button.disabled = true;
+        try {
+          await request(`/exams/${clsExamId}/cls-indicators/${encodeURIComponent(parentId)}/${encodeURIComponent(code)}`, { method:"PUT", headers:{"Content-Type":"application/json", "X-KSK-Batch-Key":key}, body:JSON.stringify({component_name:componentName, result_value:result || null, unit:clsElement("unit").value.trim() || null, reference_range:clsElement("range").value.trim() || null, conclusion:conclusion || null}) });
+          clearClsEditor(); await loadClsIndicators(); clsElement("message").textContent = "Đã lưu chỉ số.";
+        } catch (error) { clsElement("message").textContent = error.message; }
+        finally { button.disabled = false; }
+      });
       async function saveConclusion(markCompleted = false) {
         const statusField = $("health_status");
         if (!statusField.checkValidity()) {
@@ -2857,6 +2946,70 @@
           "Có thể ghi thêm kết quả tổng hợp hoặc chú thích";
         biochemicalNote.parentElement.appendChild(biochemicalTable);
       }
+      const biochemMapping = document.createElement("div");
+      biochemMapping.className = "mt-2 d-none";
+      biochemMapping.innerHTML = `
+        <details><summary class="text-success" role="button">Đối chiếu mã BYT cho 5 chỉ số sinh hóa</summary>
+          <p class="small text-secondary mt-2">Mỗi chỉ số trong bảng được lưu riêng. Chọn đúng mã dịch vụ và chỉ số sau khi đối chiếu phương pháp, mẫu bệnh phẩm. Ánh xạ áp dụng chung cho các hồ sơ.</p>
+          <div class="row g-2">
+            <div class="col-md-4"><label class="form-label" for="bio-map-test">Chỉ số</label><select id="bio-map-test" class="form-select"></select></div>
+            <div class="col-md-4"><label class="form-label" for="bio-map-service-search">Tìm dịch vụ BYT</label><div class="input-group"><input id="bio-map-service-search" class="form-control" placeholder="Nhập tên hoặc mã"><button type="button" id="bio-map-service-find" class="btn btn-outline-secondary">Tìm</button></div><select id="bio-map-service" class="form-select mt-1" aria-label="Mã dịch vụ BYT"><option value="">-- Chọn dịch vụ --</option></select></div>
+            <div class="col-md-4"><label class="form-label" for="bio-map-indicator-search">Tìm chỉ số BYT</label><div class="input-group"><input id="bio-map-indicator-search" class="form-control" placeholder="Nhập tên hoặc mã"><button type="button" id="bio-map-indicator-find" class="btn btn-outline-secondary">Tìm</button></div><select id="bio-map-indicator" class="form-select mt-1" aria-label="Mã chỉ số BYT"><option value="">-- Chọn chỉ số --</option></select></div>
+            <div class="col-md-8"><label class="form-label" for="bio-map-note">Phương pháp / mẫu bệnh phẩm</label><input id="bio-map-note" class="form-control" maxlength="500" placeholder="Ghi phương pháp và mẫu đã đối chiếu"></div>
+            <div class="col-md-4 d-flex align-items-end"><div class="form-check mb-2"><input id="bio-map-approved" class="form-check-input" type="checkbox"><label for="bio-map-approved" class="form-check-label">Đã đối chiếu, xác nhận</label></div></div>
+            <div class="col-12"><button type="button" id="bio-map-save" class="btn btn-sm btn-outline-success">Lưu ánh xạ</button> <span id="bio-map-status" class="small" role="status"></span></div>
+          </div></details>`;
+      biochemicalTable.appendChild(biochemMapping);
+      const bioEl = name => document.getElementById(`bio-map-${name}`);
+      for (const [code, label] of biochemicalAnalytes) bioEl("test").add(new Option(`${code} — ${label}`, code));
+      function bioSetOption(select, code) {
+        select.replaceChildren(new Option("-- Chọn mã --", ""));
+        if (code) { select.add(new Option(code, code)); select.value = code; }
+      }
+      let bioLoadId = 0;
+      async function loadBioMapping() {
+        const testCode = bioEl("test").value, loadId = ++bioLoadId;
+        bioSetOption(bioEl("service"), ""); bioSetOption(bioEl("indicator"), "");
+        bioEl("note").value = ""; bioEl("approved").checked = false; bioEl("status").textContent = "Đang tải ánh xạ…";
+        try {
+          const rows = await request(`/cls/mappings?test_code=${encodeURIComponent(testCode)}`);
+          if (loadId !== bioLoadId) return;
+          const mapping = rows.find(row => row.component_code === "RESULT");
+          if (mapping) {
+            bioSetOption(bioEl("service"), mapping.ma_dich_vu); bioSetOption(bioEl("indicator"), mapping.ma_chi_so);
+            bioEl("note").value = mapping.method_note || ""; bioEl("approved").checked = !!mapping.is_approved;
+          }
+          bioEl("status").textContent = mapping ? (mapping.is_approved ? "Đã xác nhận ánh xạ." : "Ánh xạ chưa xác nhận.") : "Chưa có ánh xạ.";
+        } catch (error) { if (loadId === bioLoadId) bioEl("status").textContent = `Không tải được ánh xạ: ${error.message}`; }
+      }
+      async function searchBioCatalog(kind, searchName, selectName) {
+        const query = bioEl(searchName).value.trim();
+        if (query.length < 2) { bioEl("status").textContent = "Nhập ít nhất 2 ký tự để tìm mã."; return; }
+        try {
+          const rows = await request(`/cls/catalog/${kind}?q=${encodeURIComponent(query)}`);
+          const select = bioEl(selectName); select.replaceChildren(new Option("-- Chọn mã --", ""));
+          for (const row of rows) select.add(new Option(`${row.code} — ${row.name}`, row.code));
+          bioEl("status").textContent = rows.length ? `Tìm thấy ${rows.length} kết quả; hãy chọn mã.` : "Không tìm thấy mã phù hợp.";
+        } catch (error) { bioEl("status").textContent = `Không tìm được mã: ${error.message}`; }
+      }
+      biochemMapping.querySelector("details").addEventListener("toggle", event => { if (event.target.open) loadBioMapping(); });
+      bioEl("test").addEventListener("change", loadBioMapping);
+      bioEl("service-find").addEventListener("click", () => searchBioCatalog("services", "service-search", "service"));
+      bioEl("indicator-find").addEventListener("click", () => searchBioCatalog("indicators", "indicator-search", "indicator"));
+      for (const name of ["service-search", "indicator-search"]) bioEl(name).addEventListener("keydown", event => { if (event.key === "Enter") { event.preventDefault(); bioEl(name === "service-search" ? "service-find" : "indicator-find").click(); } });
+      bioEl("save").addEventListener("click", async () => {
+        const testCode = bioEl("test").value, service = bioEl("service").value, indicator = bioEl("indicator").value, note = bioEl("note").value.trim(), approved = bioEl("approved").checked;
+        if (!service || !indicator) { bioEl("status").textContent = "Hãy chọn mã dịch vụ và mã chỉ số BYT."; return; }
+        if (approved && !note) { bioEl("status").textContent = "Hãy ghi phương pháp và mẫu bệnh phẩm đã đối chiếu trước khi xác nhận."; return; }
+        if (approved && !confirm("Xác nhận ánh xạ này đã được đối chiếu và sẽ áp dụng cho mọi hồ sơ dùng cùng chỉ số?")) return;
+        const key = prompt("Nhập khóa Batch API để lưu ánh xạ:"); if (!key) return;
+        bioEl("save").disabled = true;
+        try {
+          await request(`/cls/mappings/${encodeURIComponent(testCode)}/RESULT`, {method:"PUT", headers:{"Content-Type":"application/json", "X-KSK-Batch-Key":key}, body:JSON.stringify({ma_dich_vu:service, ma_chi_so:indicator, component_name:biochemicalAnalytes.find(x => x[0] === testCode)[1], method_note:note || null, is_approved:approved})});
+          if (bioEl("test").value === testCode) await loadBioMapping();
+        } catch (error) { bioEl("status").textContent = `Không lưu được ánh xạ: ${error.message}`; }
+        finally { bioEl("save").disabled = false; }
+      });
       const periodicServicesTable = document.createElement("div");
       periodicServicesTable.className = "mt-3";
       periodicServicesTable.innerHTML = `<h3 class="subheading mt-0">Bảng kết quả dịch vụ định kỳ</h3><div class="table-responsive"><table class="table table-bordered table-sm align-middle biochemical-results-table mb-0"><thead class="table-success"><tr><th style="width:45%">Dịch vụ</th><th>Kết quả</th></tr></thead><tbody>${periodicServices.map(([, label, field]) => `<tr><th scope="row">${label}</th><td><div class="d-flex align-items-start gap-1"><textarea class="form-control form-control-sm flex-grow-1" name="${field}" rows="2" placeholder="Nhập kết quả ${label}"></textarea><button class="btn btn-outline-success clinical-fill-button flex-shrink-0 fill-normal-periodic" type="button" data-fill-target="${field}" title="Điền Bình thường nếu ô đang trống" aria-label="Điền Bình thường cho ${label} nếu ô đang trống"><i class="bi bi-magic"></i></button></div></td></tr>`).join("")}</tbody></table></div>`;
@@ -2958,8 +3111,185 @@
         ...biochemicalAnalytes.map(([, , field]) => field),
       ];
       addQuickNormalButton(hematologyLabel, ["hematology"], true);
+      const hematologyItems = [
+        ["WBC", "Số lượng bạch cầu (WBC)"], ["NEUT_PCT", "Bạch cầu trung tính (NEUT%)"],
+        ["LYMPH_PCT", "Bạch cầu lympho (LYMPH%)"], ["MONO_PCT", "Bạch cầu mono (MONO%)"],
+        ["EOS_PCT", "Bạch cầu ái toan (EOS%)"], ["BASO_PCT", "Bạch cầu ái kiềm (BASO%)"],
+        ["NEUT_ABS", "Bạch cầu trung tính (NEUT#)"], ["LYMPH_ABS", "Bạch cầu lympho (LYMPH#)"],
+        ["MONO_ABS", "Bạch cầu mono (MONO#)"], ["EOS_ABS", "Bạch cầu ái toan (EOS#)"],
+        ["BASO_ABS", "Bạch cầu ái kiềm (BASO#)"], ["RBC", "Số lượng hồng cầu (RBC)"],
+        ["HGB", "Hemoglobin (HGB)"], ["HCT", "Hematocrit (HCT)"],
+        ["MCV", "Thể tích trung bình hồng cầu (MCV)"], ["MCH", "Lượng huyết sắc tố trung bình (MCH)"],
+        ["MCHC", "Nồng độ huyết sắc tố trung bình (MCHC)"], ["RDW_CV", "Độ phân bố hồng cầu (RDW-CV)"],
+        ["PLT", "Số lượng tiểu cầu (PLT)"], ["MPV", "Thể tích trung bình tiểu cầu (MPV)"],
+        ["PDW", "Độ phân bố tiểu cầu (PDW)"], ["PCT", "Khối tiểu cầu (PCT)"]
+      ];
+      const hematologyDialog = document.createElement("div");
+      hematologyDialog.className = "modal fade";
+      hematologyDialog.id = "hematology-indicators-modal";
+      hematologyDialog.tabIndex = -1;
+      hematologyDialog.setAttribute("aria-labelledby", "hematology-indicators-title");
+      hematologyDialog.setAttribute("aria-hidden", "true");
+      hematologyDialog.innerHTML = `<div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
+        <div class="modal-header"><h2 class="modal-title fs-5" id="hematology-indicators-title">Tổng phân tích tế bào máu ngoại vi</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Đóng"></button></div>
+        <div class="modal-body"><p class="small text-secondary">Nhập các chỉ số có kết quả; để trống chỉ số không thực hiện. Danh sách có thể khác theo máy xét nghiệm.</p><div id="hematology-indicators-status" class="small mb-2" role="status"></div><div class="table-responsive"><table class="table table-sm table-bordered align-middle"><thead class="table-success"><tr><th>STT</th><th>Tên chỉ số</th><th>Kết quả</th></tr></thead><tbody id="hematology-indicators-rows"></tbody></table></div></div>
+        <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Đóng</button><button type="button" id="hematology-indicators-save" class="btn btn-success" disabled>Lưu chỉ số</button></div>
+      </div></div>`;
+      document.body.appendChild(hematologyDialog);
+      const hematologyRows = hematologyDialog.querySelector("#hematology-indicators-rows");
+      for (const [index, [code, label]] of hematologyItems.entries()) {
+        const row = hematologyRows.insertRow();
+        row.insertCell().textContent = index + 1;
+        row.insertCell().textContent = label;
+        const input = document.createElement("input"); input.type = "text"; input.className = "form-control form-control-sm"; input.maxLength = 1000; input.dataset.componentCode = code; input.setAttribute("aria-label", `Kết quả ${label}`);
+        row.insertCell().append(input);
+      }
+      const hematologyStatus = hematologyDialog.querySelector("#hematology-indicators-status");
+      const hematologySave = hematologyDialog.querySelector("#hematology-indicators-save");
+      let hematologyExamId = null;
+      const hematologyOpen = document.createElement("button");
+      hematologyOpen.type = "button"; hematologyOpen.className = "btn btn-outline-primary clinical-fill-button ms-1";
+      hematologyOpen.title = "Nhập chỉ số tổng phân tích tế bào máu"; hematologyOpen.setAttribute("aria-label", hematologyOpen.title);
+      hematologyOpen.innerHTML = '<i class="bi bi-table"></i>';
+      hematologyLabel?.nextElementSibling?.insertAdjacentElement("afterend", hematologyOpen);
+      hematologyOpen.addEventListener("click", async () => {
+        const examId = state.examId; hematologyExamId = null; hematologySave.disabled = true;
+        hematologyRows.querySelectorAll("input").forEach(input => { input.value = ""; input.disabled = true; });
+        hematologyStatus.textContent = examId ? "Đang tải chỉ số…" : "Hãy lưu thông tin hành chính để tạo lần khám trước khi nhập chỉ số.";
+        bootstrap.Modal.getOrCreateInstance(hematologyDialog).show();
+        if (!examId) return;
+        try {
+          const data = await request(`/exams/${examId}/cls-indicators`);
+          if (state.examId !== examId) throw new Error("Hồ sơ đang chọn đã thay đổi; hãy mở lại bảng.");
+          const parents = (data.results || []).filter(row => row.test_code === "HEMATOLOGY");
+          if (parents.length > 1) throw new Error("Có nhiều kết quả huyết học gốc; cần kiểm tra dữ liệu.");
+          const values = new Map((parents[0]?.indicators || []).map(item => [item.component_code, item.result_value || ""]));
+          hematologyRows.querySelectorAll("input").forEach(input => { input.value = values.get(input.dataset.componentCode) || ""; input.disabled = false; });
+          hematologyExamId = examId; hematologySave.disabled = false; hematologyStatus.textContent = "";
+        } catch (error) { hematologyStatus.textContent = `Không tải được chỉ số: ${error.message}`; }
+      });
+      hematologySave.addEventListener("click", async () => {
+        if (!hematologyExamId || hematologyExamId !== state.examId) { hematologyStatus.textContent = "Hồ sơ đã thay đổi; hãy mở lại bảng."; return; }
+        const items = hematologyItems.map(([code, label]) => ({component_code:code, component_name:label, result_value:hematologyRows.querySelector(`input[data-component-code="${code}"]`).value.trim() || null}));
+        const key = prompt("Nhập khóa Batch API để lưu chỉ số:"); if (!key) return;
+        hematologySave.disabled = true;
+        try {
+          await request(`/exams/${hematologyExamId}/hematology-indicators`, {method:"PUT", headers:{"Content-Type":"application/json", "X-KSK-Batch-Key":key}, body:JSON.stringify({items})});
+          hematologyStatus.textContent = "Đã lưu chỉ số huyết học.";
+          await loadClsIndicators();
+        } catch (error) { hematologyStatus.textContent = `Không lưu được chỉ số: ${error.message}`; }
+        finally { hematologySave.disabled = false; }
+      });
       addQuickNormalButton(urineTestLabel, ["urinalysis"], true);
+      const urineItems = [
+        ["URO", "Urobilinogen", "UBG", "µmol/L", "≤ 30"],
+        ["BIL", "Bilirubin", "BIL", "µmol/L", "< 17.1 µmol/L"],
+        ["KET", "Keton", "KET", "mmol/L", "Âm tính (Negative)"],
+        ["BLD", "Hồng cầu", "BLD", "Ery/uL", "Âm tính (Negative)"],
+        ["PRO", "Protein", "PRO", "g/L", "Âm tính (Negative)"],
+        ["NIT", "Nitrite", "NIT", "", "Âm tính (Negative)"],
+        ["LEU", "Bạch cầu", "LEU", "Leu/uL", "Âm tính (Negative)"],
+        ["GLU", "Glucose", "GLU", "mmol/L", "0.1 - 0.8"],
+        ["SG", "Tỉ trọng", "SG", "", "1.005 - 1.030"],
+        ["PH", "Độ pH", "pH", "", "5 - 8.5"],
+        ["ASC", "Acid ascorbic", "ASC", "", ""],
+      ];
+      const urineDialog = document.createElement("div");
+      urineDialog.className = "modal fade"; urineDialog.tabIndex = -1;
+      urineDialog.setAttribute("aria-labelledby", "urine-indicators-title"); urineDialog.setAttribute("aria-hidden", "true");
+      urineDialog.innerHTML = `<div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
+        <div class="modal-header"><h2 class="modal-title fs-5" id="urine-indicators-title">Tổng phân tích nước tiểu</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Đóng"></button></div>
+        <div class="modal-body"><p class="small text-secondary">Mức tham chiếu ban đầu theo mẫu được cung cấp; hãy đối chiếu và điều chỉnh theo phiếu kết quả, máy và phương pháp xét nghiệm. Chỉ lưu dòng có kết quả.</p><div class="urine-status small mb-2" role="status"></div><div class="table-responsive"><table class="table table-sm table-bordered align-middle"><thead class="table-success"><tr><th>STT</th><th>Tên chỉ số</th><th>Ký hiệu</th><th>Kết quả</th><th>Đơn vị</th><th>Mức tham chiếu</th></tr></thead><tbody></tbody></table></div></div>
+        <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Đóng</button><button type="button" class="urine-save btn btn-success" disabled>Lưu chỉ số</button></div>
+      </div></div>`;
+      document.body.appendChild(urineDialog);
+      const urineRows = urineDialog.querySelector("tbody"), urineStatus = urineDialog.querySelector(".urine-status"), urineSave = urineDialog.querySelector(".urine-save");
+      for (const [index, [code, label, symbol, unit, range]] of urineItems.entries()) {
+        const row = urineRows.insertRow(); row.dataset.componentCode = code; row.insertCell().textContent = index + 1; row.insertCell().textContent = label; row.insertCell().textContent = symbol;
+        for (const [field, limit, initial] of [["result", 1000, ""], ["unit", 50, unit], ["range", 200, range]]) {
+          const input = document.createElement("input"); input.type = "text"; input.className = "form-control form-control-sm"; input.maxLength = limit; input.dataset.field = field; input.dataset.initial = initial; input.setAttribute("aria-label", `${field === "result" ? "Kết quả" : field === "unit" ? "Đơn vị" : "Mức tham chiếu"} ${label}`); row.insertCell().append(input);
+        }
+      }
+      let urineExamId = null, urineLoadVersion = 0;
+      const urineOpen = document.createElement("button"); urineOpen.type = "button"; urineOpen.className = "btn btn-outline-primary clinical-fill-button ms-1"; urineOpen.title = "Nhập chỉ số xét nghiệm nước tiểu"; urineOpen.setAttribute("aria-label", urineOpen.title); urineOpen.innerHTML = '<i class="bi bi-table"></i>';
+      urineTestLabel?.nextElementSibling?.insertAdjacentElement("afterend", urineOpen);
+      urineOpen.addEventListener("click", async () => {
+        const examId = state.examId, version = ++urineLoadVersion; urineExamId = null; urineSave.disabled = true;
+        urineRows.querySelectorAll("input").forEach(input => { input.value = ""; input.disabled = true; });
+        urineStatus.textContent = examId ? "Đang tải chỉ số…" : "Hãy lưu thông tin hành chính để tạo lần khám trước khi nhập chỉ số.";
+        bootstrap.Modal.getOrCreateInstance(urineDialog).show(); if (!examId) return;
+        try {
+          const data = await request(`/exams/${examId}/cls-indicators`);
+          if (version !== urineLoadVersion) return;
+          if (state.examId !== examId) throw new Error("Hồ sơ đang chọn đã thay đổi; hãy mở lại bảng.");
+          const parents = (data.results || []).filter(row => row.test_code === "URINALYSIS");
+          if (parents.length > 1) throw new Error("Có nhiều kết quả nước tiểu gốc; cần kiểm tra dữ liệu.");
+          const values = new Map((parents[0]?.indicators || []).map(item => [item.component_code, item]));
+          urineRows.querySelectorAll("tr").forEach(row => {
+            const item = values.get(row.dataset.componentCode);
+            for (const input of row.querySelectorAll("input")) {
+              const field = input.dataset.field;
+              input.value = item ? (item[field === "result" ? "result_value" : field === "range" ? "reference_range" : "unit"] ?? "") : input.dataset.initial;
+              input.disabled = false;
+            }
+          });
+          urineExamId = examId; urineSave.disabled = false; urineStatus.textContent = "";
+        } catch (error) { if (version === urineLoadVersion) urineStatus.textContent = `Không tải được chỉ số: ${error.message}`; }
+      });
+      urineSave.addEventListener("click", async () => {
+        if (!urineExamId || urineExamId !== state.examId) { urineStatus.textContent = "Hồ sơ đã thay đổi; hãy mở lại bảng."; return; }
+        const items = urineItems.map(([code, label]) => { const row = urineRows.querySelector(`tr[data-component-code="${code}"]`); return {component_code:code, component_name:label, result_value:row.querySelector('[data-field="result"]').value.trim() || null, unit:row.querySelector('[data-field="unit"]').value.trim() || null, reference_range:row.querySelector('[data-field="range"]').value.trim() || null}; });
+        const key = prompt("Nhập khóa Batch API để lưu chỉ số:"); if (!key) return;
+        urineSave.disabled = true;
+        try {
+          await request(`/exams/${urineExamId}/urinalysis-indicators`, {method:"PUT", headers:{"Content-Type":"application/json", "X-KSK-Batch-Key":key}, body:JSON.stringify({items})});
+          urineStatus.textContent = "Đã lưu chỉ số nước tiểu."; await loadClsIndicators();
+        } catch (error) { urineStatus.textContent = `Không lưu được chỉ số: ${error.message}`; }
+        finally { urineSave.disabled = false; }
+      });
       addQuickNormalButton(bloodChemistryLabel, chemistryFieldNames, true);
+      const chemistryDialog = document.createElement("div");
+      chemistryDialog.className = "modal fade"; chemistryDialog.tabIndex = -1;
+      chemistryDialog.setAttribute("aria-labelledby", "chemistry-indicators-title"); chemistryDialog.setAttribute("aria-hidden", "true");
+      chemistryDialog.innerHTML = `<div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
+        <div class="modal-header"><h2 class="modal-title fs-5" id="chemistry-indicators-title">Kết quả sinh hóa máu</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Đóng"></button></div>
+        <div class="modal-body"><p class="small text-secondary">Nhập các kết quả, sau đó bấm Áp dụng. Dùng nút Lưu cận lâm sàng để lưu vào hồ sơ.</p><div class="chemistry-status small mb-2" role="status"></div><div class="table-responsive"><table class="table table-sm table-bordered align-middle"><thead class="table-success"><tr><th>STT</th><th>Tên chỉ số</th><th>Kết quả</th></tr></thead><tbody></tbody></table></div></div>
+        <div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Đóng</button><button type="button" class="chemistry-apply btn btn-outline-success">Áp dụng</button><button type="button" class="chemistry-save btn btn-success">Lưu cận lâm sàng</button></div>
+      </div></div>`;
+      document.body.appendChild(chemistryDialog);
+      const chemistryRows = chemistryDialog.querySelector("tbody");
+      for (const [index, [, label, field]] of biochemicalAnalytes.entries()) {
+        const row = chemistryRows.insertRow(); row.insertCell().textContent = index + 1; row.insertCell().textContent = label;
+        const input = document.createElement("input"); input.type = "text"; input.inputMode = "decimal"; input.className = "form-control form-control-sm"; input.dataset.field = field; input.setAttribute("aria-label", `Kết quả ${label}`); row.insertCell().append(input);
+      }
+      const chemistryOpen = document.createElement("button"); chemistryOpen.type = "button"; chemistryOpen.className = "btn btn-outline-primary clinical-fill-button ms-1 d-none"; chemistryOpen.title = "Nhập chỉ số sinh hóa máu"; chemistryOpen.setAttribute("aria-label", chemistryOpen.title); chemistryOpen.innerHTML = '<i class="bi bi-table"></i>';
+      bloodChemistryLabel?.nextElementSibling?.insertAdjacentElement("afterend", chemistryOpen);
+      let chemistryExamId = null, chemistryPatientId = null;
+      chemistryOpen.addEventListener("click", () => {
+        chemistryExamId = state.examId || null; chemistryPatientId = state.patientId || null;
+        chemistryDialog.querySelector(".chemistry-status").textContent = "";
+        chemistryRows.querySelectorAll("input").forEach(input => { input.value = $(input.dataset.field)?.value || ""; });
+        bootstrap.Modal.getOrCreateInstance(chemistryDialog).show();
+      });
+      function applyChemistryValues() {
+        if ((state.patientId || null) !== chemistryPatientId || (state.examId || null) !== chemistryExamId) {
+          chemistryDialog.querySelector(".chemistry-status").textContent = "Hồ sơ đã thay đổi; hãy mở lại bảng."; return false;
+        }
+        chemistryRows.querySelectorAll("input").forEach(input => { const field = $(input.dataset.field); if (field) { field.value = input.value; field.dispatchEvent(new Event("input", {bubbles:true})); } });
+        return true;
+      }
+      chemistryDialog.querySelector(".chemistry-apply").addEventListener("click", () => {
+        if (!applyChemistryValues()) return;
+        bootstrap.Modal.getInstance(chemistryDialog).hide();
+        flash("Đã áp dụng kết quả sinh hóa. Hãy bấm Lưu cận lâm sàng để lưu hồ sơ.", "info");
+      });
+      chemistryDialog.querySelector(".chemistry-save").addEventListener("click", async event => {
+        if (!applyChemistryValues()) return;
+        const button = event.currentTarget; button.disabled = true;
+        try { await saveLaboratory(); bootstrap.Modal.getInstance(chemistryDialog).hide(); }
+        catch (error) { chemistryDialog.querySelector(".chemistry-status").textContent = `Không lưu được cận lâm sàng: ${error.message}`; }
+        finally { button.disabled = false; }
+      });
       addQuickNormalButton(xrayHeading, ["chest_xray"]);
       document
         .querySelector("#laboratory")

@@ -12,7 +12,11 @@ internal sealed record AppSettings(
     string MinistryUsername,
     string MinistryPassword,
     string MinistrySenderId,
-    string MinistryReceiverId)
+    string MinistryReceiverId,
+    string ChecksumPrivateKeyPath = "",
+    string ChecksumPublicKeyPath = "",
+    string GatewayPublicKeyPath = "",
+    string ChecksumKeyGateway = "")
 {
     public string ApiOrigin => new Uri(ApiBaseUrl).GetLeftPart(UriPartial.Authority).ToLowerInvariant();
 
@@ -73,7 +77,11 @@ internal sealed record AppSettings(
             values.GetValueOrDefault("XML_FILE_NAME_PATTERN", defaults.XmlFileNamePattern), batchApiKey,
             values.GetValueOrDefault("MINISTRY_GATEWAY_URL", defaults.MinistryGatewayUrl), ministryUsername, ministryPassword,
             values.GetValueOrDefault("MINISTRY_SENDER_ID", defaults.MinistrySenderId),
-            values.GetValueOrDefault("MINISTRY_RECEIVER_ID", defaults.MinistryReceiverId));
+            values.GetValueOrDefault("MINISTRY_RECEIVER_ID", defaults.MinistryReceiverId),
+            values.GetValueOrDefault("CHECKSUM_PRIVATE_KEY_PATH", ""),
+            values.GetValueOrDefault("CHECKSUM_PUBLIC_KEY_PATH", ""),
+            values.GetValueOrDefault("GATEWAY_PUBLIC_KEY_PATH", ""),
+            values.GetValueOrDefault("CHECKSUM_KEY_GATEWAY", ""));
     }
 
     public void Save()
@@ -95,6 +103,10 @@ internal sealed record AppSettings(
             $"MINISTRY_GATEWAY_URL={MinistryGatewayUrl}\r\n" +
             $"MINISTRY_SENDER_ID={MinistrySenderId}\r\n" +
             $"MINISTRY_RECEIVER_ID={MinistryReceiverId}\r\n" +
+            $"CHECKSUM_PRIVATE_KEY_PATH={ChecksumPrivateKeyPath}\r\n" +
+            $"CHECKSUM_PUBLIC_KEY_PATH={ChecksumPublicKeyPath}\r\n" +
+            $"GATEWAY_PUBLIC_KEY_PATH={GatewayPublicKeyPath}\r\n" +
+            $"CHECKSUM_KEY_GATEWAY={ChecksumKeyGateway}\r\n" +
             $"MINISTRY_USERNAME_PROTECTED={protectedGatewayUsername}\r\n" +
             $"MINISTRY_PASSWORD_PROTECTED={protectedGatewayPassword}\r\n",
             new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
